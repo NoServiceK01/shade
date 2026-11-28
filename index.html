@@ -56,17 +56,18 @@ button{cursor:pointer}
 .maplibregl-canvas{outline:none}
 .maplibregl-ctrl-attribution{font-size:10px !important;background:rgba(255,255,255,.78) !important}
 .maplibregl-ctrl-group button{width:36px;height:36px}
-@media (max-width:719px){ .maplibregl-ctrl-bottom-left{margin-bottom:150px} }
+.maplibregl-ctrl-bottom-left{margin-bottom:calc(var(--tbh,118px) + 10px)}
+@media (max-width:719px){ .maplibregl-ctrl-bottom-left{margin-bottom:calc(var(--tbh,150px) + 10px)} }
 
 .panel{
   position:absolute;left:12px;right:12px;top:12px;z-index:1000;
   background:var(--panel);border:1px solid var(--border);border-radius:18px;
   box-shadow:0 8px 30px rgba(0,0,0,.14), 0 2px 8px rgba(0,0,0,.08);
   padding:14px 14px 12px;
-  max-height:calc(100dvh - 168px);overflow-y:auto;overscroll-behavior:contain;
+  max-height:calc(100dvh - var(--tbh,150px) - 96px);overflow-y:auto;overscroll-behavior:contain;
 }
 @media(min-width:720px){
-  .panel{left:16px;right:auto;width:460px;top:16px;padding:16px 16px 14px;max-height:calc(100dvh - 32px)}
+  .panel{left:16px;right:auto;width:460px;top:16px;padding:16px 16px 14px;max-height:calc(100dvh - var(--tbh,118px) - 32px)}
 }
 .panel-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 .title-row{display:flex;align-items:center;gap:10px;min-width:0}
@@ -133,12 +134,12 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 @media(prefers-color-scheme:dark){.status .warn{color:#fbbf24}}
 
 .legend{
-  position:absolute;left:12px;right:12px;bottom:12px;z-index:1000;
+  position:absolute;left:12px;right:12px;bottom:calc(var(--tbh,150px) + 10px);z-index:1000;
   background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:10px 12px;
   box-shadow:0 6px 24px rgba(0,0,0,.12);
   max-height:132px;overflow-y:auto;
 }
-@media(min-width:720px){.legend{left:auto;right:16px;bottom:16px;width:360px;max-height:calc(100dvh - 32px);padding:12px 14px}}
+@media(min-width:720px){.legend{left:auto;right:16px;bottom:calc(var(--tbh,118px) + 16px);width:360px;max-height:calc(100dvh - var(--tbh,118px) - 48px);padding:12px 14px}}
 @media(max-width:719px){
   .panel-top{flex-wrap:wrap}
   .title-row{flex:1 1 190px}
@@ -160,10 +161,10 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 .swatch.veg{background:#7fb069;border-color:#4c7a3f}
 
 .toast{
-  position:absolute;left:50%;transform:translateX(-50%);bottom:196px;z-index:1001;
+  position:absolute;left:50%;transform:translateX(-50%);bottom:calc(var(--tbh,150px) + 76px);z-index:1002;
   background:var(--text);color:var(--panel);font-size:13px;font-weight:700;padding:10px 14px;border-radius:999px;box-shadow:0 8px 20px rgba(0,0,0,.2);display:none;max-width:calc(100vw - 24px);text-align:center
 }
-@media(min-width:720px){.toast{bottom:24px;left:16px;transform:none}}
+@media(min-width:720px){.toast{bottom:calc(var(--tbh,118px) + 16px);left:16px;transform:none}}
 .toast.show{display:block}
 
 .search-row{display:flex;gap:8px;margin-top:12px}
@@ -171,6 +172,58 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 .chip{min-height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--border);background:var(--chip);color:var(--text);font-size:12.5px;font-weight:700}
 .chip:active{transform:scale(.97)}
+
+/* ShadeMap-style always-visible bottom time bar: the time controls live
+   outside the collapsible panel, pinned to the bottom edge, so the time
+   can be scrubbed with a thumb while the shadows stay in view. */
+.timebar{
+  position:absolute;left:0;right:0;bottom:0;z-index:1001;
+  background:var(--panel);border-top:1px solid var(--border);
+  box-shadow:0 -6px 24px rgba(0,0,0,.12);
+  padding:10px 14px calc(8px + env(safe-area-inset-bottom));
+}
+.tb-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.tb-clock{display:flex;align-items:center;gap:8px;min-width:0}
+.timebar .big-time{font-size:30px}
+.tb-sun{display:flex;align-items:baseline;gap:12px;margin-left:auto;font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap}
+.tb-sun label{margin-right:4px;font-size:11px}
+.tb-sun strong{font-size:14px;color:var(--text);font-variant-numeric:tabular-nums}
+.tb-sunsub{font-size:11.5px}
+.tb-side{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.timebar .slider-wrap{margin-top:4px}
+.timebar input[type="range"]{min-height:40px}
+.play-btn{min-width:106px;justify-content:center}
+@media(max-width:719px){
+  .timebar{padding:8px 10px calc(6px + env(safe-area-inset-bottom))}
+  .timebar .big-time{font-size:25px}
+  .tb-sun{margin-left:0;gap:8px}
+  .tb-sunsub{display:none}
+  .tb-side{margin-left:auto}
+  .timebar .date-input{min-height:36px;padding:4px 8px;font-size:12.5px}
+  .timebar .now-btn{min-height:36px;padding:0 10px;font-size:12px}
+  .timebar .seg button{min-height:30px;padding:0 11px}
+  .play-btn{min-width:94px;min-height:38px;padding:0 10px}
+}
+
+/* Shadow settings popover, opened from the gear button in the bottom bar */
+.gear-btn{
+  width:40px;height:40px;min-height:40px;border-radius:50%;border:1px solid var(--border);
+  background:var(--panel2);color:var(--text);display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;padding:0;
+}
+.gear-btn svg{width:20px;height:20px}
+.gear-btn.active{background:var(--accent-bg);border-color:var(--accent);color:var(--accent2)}
+.settings-pop{
+  position:absolute;left:12px;right:12px;bottom:calc(var(--tbh,150px) + 10px);z-index:1002;
+  background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:12px 14px;
+  box-shadow:0 10px 30px rgba(0,0,0,.16);
+}
+@media(min-width:720px){.settings-pop{left:auto;right:16px;width:360px;bottom:calc(var(--tbh,118px) + 16px)}}
+.settings-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.settings-head h2{font-size:14px;margin:0;letter-spacing:.03em}
+.settings-pop .subcontrols{margin-top:6px}
+.settings-pop .opacity{min-width:0}
+.settings-foot{margin-top:12px;padding-top:12px;border-top:1px dashed var(--border)}
+@media(max-width:719px){.timebar .gear-btn{width:36px;height:36px;min-height:36px}}
 
 .loadbar{height:3px;background:var(--track);border-radius:999px;overflow:hidden;margin-top:10px;display:none}
 .loadbar.show{display:block}
@@ -193,92 +246,58 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
       </div>
     </div>
     <div class="panel-actions">
-      <button class="now-btn" id="btnNow" type="button">今の時刻</button>
       <button class="now-btn" id="btnPanel" type="button" aria-expanded="true">地図を見る</button>
     </div>
   </div>
 
   <div id="panelBody">
-  <div class="search-row">
-    <input class="search-input" type="search" id="searchInput" placeholder="場所を検索（例：大阪城、札幌駅）" aria-label="場所を検索">
-    <button class="btn" id="btnSearch" type="button">探す</button>
-  </div>
-  <div class="chips" role="group" aria-label="主な都市へ移動">
-    <button type="button" class="chip" data-place data-label="天神" data-lat="33.58972" data-lng="130.39906">天神</button>
-    <button type="button" class="chip" data-place data-label="博多" data-lat="33.58988" data-lng="130.42062">博多</button>
-    <button type="button" class="chip" data-place data-label="東京" data-lat="35.68124" data-lng="139.76712">東京</button>
-    <button type="button" class="chip" data-place data-label="大阪" data-lat="34.70249" data-lng="135.49595">大阪</button>
-    <button type="button" class="chip" data-place data-label="名古屋" data-lat="35.17092" data-lng="136.88154">名古屋</button>
-    <button type="button" class="chip" data-place data-label="京都" data-lat="35.00365" data-lng="135.76223">京都</button>
-    <button type="button" class="chip" data-place data-label="札幌" data-lat="43.06856" data-lng="141.35078">札幌</button>
-    <button type="button" class="chip" data-place data-label="仙台" data-lat="38.26013" data-lng="140.88244">仙台</button>
-    <button type="button" class="chip" data-place data-label="広島" data-lat="34.39455" data-lng="132.45465">広島</button>
-    <button type="button" class="chip" data-place data-label="那覇" data-lat="26.21547" data-lng="127.68124">那覇</button>
-  </div>
-
-  <div class="time-hero">
-    <div class="big-time"><span id="timeText">14:45</span> <small>JST</small></div>
-    <input class="date-input" type="date" id="dateInput" aria-label="日付">
-    <span class="phase" id="phaseLabel">昼 · 影あり</span>
-  </div>
-
-  <div class="slider-wrap">
-    <input type="range" id="timeSlider" min="0" max="1435" step="5" value="885" aria-label="時刻（5分単位）">
-    <div class="ticks"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
-  </div>
-
-  <div class="stats">
-    <div class="stat"><label>太陽高度</label><strong id="statAlt">—</strong><span id="statAltSub">—</span></div>
-    <div class="stat"><label>太陽方位</label><strong id="statAz">—</strong><span>0°=北 · 90°=東 · 180°=南</span></div>
-  </div>
-
-  <div class="controls">
-    <button class="btn primary" id="btnPlay" type="button">▶ 再生</button>
-    <div class="seg" role="group" aria-label="表示モード">
-      <button type="button" data-mode="2d" class="active">2D</button>
-      <button type="button" data-mode="3d">3D</button>
-    </div>
-  </div>
-
-  <div class="subcontrols">
-    <label class="toggle"><input type="checkbox" id="chkShadow" checked> 建物の影</label>
-    <label class="toggle"><input type="checkbox" id="chkVeg" checked> 樹林の影</label>
-    <label class="opacity">影の濃さ <input type="range" id="opacityRange" min="10" max="70" value="48" aria-label="影の濃さ"> <span id="opacityVal">48%</span></label>
-  </div>
-
   <div class="loadbar" id="loadbar"><i></i></div>
   <div class="status" id="status">地図を読み込んでいます…</div>
   </div>
 </section>
 
-<aside class="legend" aria-label="説明">
-  <div class="legend-head"><h2>見方</h2><button class="legend-btn" id="btnLegend" type="button" aria-expanded="true">閉じる</button></div>
-  <div id="legendBody">
-  <p><span class="swatch shadow"></span>影　<span class="swatch bldg"></span>建物　<span class="swatch veg"></span>樹林 — 建物をクリックすると高さが出ます。</p>
-  <p>3D表示では地図が傾き、建物がタイルの高さぶん立ち上がります（影は地面に落ちます）。</p>
-  <div class="formula">影の長さ ＝ 高さ ÷ tan（太陽高度）</div>
-  <details>
-    <summary>データと影の計算について</summary>
-    <ul>
-      <li>地図と建物はベクタータイル（OpenFreeMap / OpenMapTiles、OpenStreetMap のデータ）で配信されます。表示している範囲のタイルだけを読み込み、ブラウザにキャッシュされるので、地図の移動や時刻の変更が軽くなっています</li>
-      <li>建物の高さはタイルに収録された値（OpenStreetMap の高さ・階数から算出）を使います。日本全域で同じ仕組みが動きます</li>
-      <li>影は、建物の輪郭を太陽と反対の方向へ「高さ ÷ tan（太陽高度）」だけ伸ばした形で計算しています（輪郭は凸包で近似）。時刻を変えるとその場で計算し直します</li>
-      <li>樹林（地図データの樹林エリア）は高さ 8m と推定して影を落とします。ベクタータイルには街路樹1本ごとのデータがないため、木1本単位の影はなくなりました</li>
-      <li>夜（太陽高度が0°以下）は影は出ません。影が見えるのは建物が判別できる縮尺（ズーム15以上）です</li>
-    </ul>
-  </details>
-  <details>
-    <summary>GitHub Pagesに置く場合</summary>
-    <ul>
-      <li>下のボタンで、このページを1ファイルにまとめた index.html をダウンロードします（地図ライブラリはファイルの中に入っていて、地図と建物のベクタータイルは開いた場所に応じて OpenFreeMap から読み込まれます）。</li>
-      <li>GitHubでPublicなリポジトリを作り、その index.html をアップロードします。</li>
-      <li>リポジトリの Settings → Pages で公開元を「mainブランチのルート」にすると、数分で https://ユーザー名.github.io/リポジトリ名/ で公開されます。</li>
-      <li>公開先では、地図タイルは見る人のブラウザから OpenFreeMap / OpenStreetMap に接続して読み込まれます（インターネット接続が必要です）。</li>
-    </ul>
-  </details>
-  <p style="margin-top:8px"><button class="legend-btn" id="btnDownload" type="button" style="min-height:40px;padding:0 14px">GitHub Pages用 index.html をダウンロード</button></p>
+<aside class="settings-pop hide" id="shadowSettings" aria-label="影の設定">
+  <div class="settings-head">
+    <h2>影の設定</h2>
+    <button class="legend-btn" id="btnSettingsClose" type="button">閉じる</button>
+  </div>
+  <div class="subcontrols">
+    <label class="toggle"><input type="checkbox" id="chkShadow" checked> 建物の影</label>
+    <label class="toggle"><input type="checkbox" id="chkVeg" checked> 樹林の影</label>
+    <label class="opacity">影の濃さ <input type="range" id="opacityRange" min="10" max="70" value="48" aria-label="影の濃さ"> <span id="opacityVal">48%</span></label>
+  </div>
+  <div class="settings-foot">
+    <button class="legend-btn" id="btnDownload" type="button" style="min-height:40px;padding:0 14px">GitHub Pages用 index.html をダウンロード</button>
   </div>
 </aside>
+
+<div class="timebar" id="timebar" role="region" aria-label="時刻の操作バー">
+  <div class="tb-row">
+    <button class="btn primary play-btn" id="btnPlay" type="button">▶ 再生</button>
+    <div class="tb-clock">
+      <div class="big-time"><span id="timeText">14:45</span> <small>JST</small></div>
+      <span class="phase" id="phaseLabel">昼 · 影あり</span>
+    </div>
+    <div class="tb-sun" aria-label="太陽の位置">
+      <span><label>太陽高度</label><strong id="statAlt">—</strong></span>
+      <span><label>太陽方位</label><strong id="statAz">—</strong></span>
+      <span class="tb-sunsub" id="statAltSub">—</span>
+    </div>
+    <div class="tb-side">
+      <input class="date-input" type="date" id="dateInput" aria-label="日付">
+      <button class="now-btn" id="btnNow" type="button">今の時刻</button>
+      <div class="seg" role="group" aria-label="表示モード">
+        <button type="button" data-mode="2d" class="active">2D</button>
+        <button type="button" data-mode="3d">3D</button>
+      </div>
+      <button class="gear-btn" id="btnSettings" type="button" aria-label="影の設定" title="影の設定" aria-expanded="false" aria-controls="shadowSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg></button>
+    </div>
+  </div>
+  <div class="slider-wrap">
+    <input type="range" id="timeSlider" min="0" max="1435" step="5" value="885" aria-label="時刻（5分単位）">
+    <div class="ticks"><span>0:00</span><span>6:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+  </div>
+</div>
 
 <div class="toast" id="toast" role="status"></div>
 <script>
@@ -383,7 +402,11 @@ return maplibregl$1;
 var CENTER={lat:33.58972, lng:130.39906, zoom:16, label:'天神'};
 var STYLE_URL='https://tiles.openfreemap.org/styles/positron';
 var SRC='openmaptiles';
-var WOOD_H=8; // assumed height (m) for woodland shadow
+var WOOD_H=7; // assumed height (m) for a small woodland patch
+var VEG_MAX_LEN=45;      // vegetation shadows never stretch past this (m)
+var VEG_MAX_AREA=120000; // m^2 - woodland larger than this casts no single shadow
+var VEG_MAX_SPAN=600;    // m - polygons wider/taller than this are skipped too
+var BLDG_MAX_LEN=300;    // building shadow length cap (m)
 var state={
   minutes: 14*60+45,
   playing:false,
@@ -454,8 +477,8 @@ function monotoneHull(pts){
   lower.pop(); upper.pop();
   return lower.concat(upper);
 }
-function shadowFeature(ring, h, kind, tanAlt, sinAz, cosAz){
-  var L=Math.min(h/tanAlt, 600);       // shadow length in metres, capped
+function shadowFeature(ring, h, kind, tanAlt, sinAz, cosAz, maxLen){
+  var L=Math.min(h/tanAlt, maxLen||600); // shadow length in metres, capped
   var dx=-L*sinAz, dy=-L*cosAz;        // shadow points opposite the sun
   var lng0=ring[0][0], lat0=ring[0][1];
   var kx=111320*Math.cos(lat0*Math.PI/180), ky=111320;
@@ -470,6 +493,63 @@ function shadowFeature(ring, h, kind, tanAlt, sinAz, cosAz){
   coords.push([coords[0][0], coords[0][1]]);
   return {type:'Feature', properties:{kind:kind}, geometry:{type:'Polygon', coordinates:[coords]}};
 }
+function ringToMetres(ring){
+  var lng0=ring[0][0], lat0=ring[0][1];
+  var kx=111320*Math.cos(lat0*Math.PI/180), ky=111320;
+  var n=ring.length;
+  if(n>1 && ring[0][0]===ring[n-1][0] && ring[0][1]===ring[n-1][1]) n--;
+  var pts=[];
+  for(var i=0;i<n;i++) pts.push([(ring[i][0]-lng0)*kx, (ring[i][1]-lat0)*ky]);
+  return {pts:pts, lng0:lng0, lat0:lat0, kx:kx, ky:ky};
+}
+function ringAreaSpan(pts){
+  var a=0, minX=Infinity, maxX=-Infinity, minY=Infinity, maxY=-Infinity;
+  for(var i=0;i<pts.length;i++){
+    var p=pts[i], q=pts[(i+1)%pts.length];
+    a += p[0]*q[1]-q[0]*p[1];
+    if(p[0]<minX) minX=p[0]; if(p[0]>maxX) maxX=p[0];
+    if(p[1]<minY) minY=p[1]; if(p[1]>maxY) maxY=p[1];
+  }
+  return {area:Math.abs(a)/2, spanX:maxX-minX, spanY:maxY-minY};
+}
+// Vegetation shadow: the true sweep of the actual outline (footprint cap +
+// translated cap + one quad per edge), NOT the convex hull - a hull fills
+// every bay and bend of a woodland polygon and reads as one coarse blob.
+function vegShadowFeature(ring, h, tanAlt, sinAz, cosAz){
+  var L=Math.min(h/tanAlt, VEG_MAX_LEN);
+  if(L<1.5) return null;
+  var dx=-L*sinAz, dy=-L*cosAz;
+  var m=ringToMetres(ring), pts=m.pts;
+  if(pts.length<3) return null;
+  function back(p){ return [m.lng0+p[0]/m.kx, m.lat0+p[1]/m.ky]; }
+  var polys=[], i;
+  var capA=pts.map(back); capA.push([capA[0][0], capA[0][1]]); polys.push([capA]);
+  var capB=pts.map(function(p){ return back([p[0]+dx, p[1]+dy]); });
+  capB.push([capB[0][0], capB[0][1]]); polys.push([capB]);
+  for(i=0;i<pts.length;i++){
+    var p=pts[i], q=pts[(i+1)%pts.length];
+    var quad=[back(p), back(q), back([q[0]+dx, q[1]+dy]), back([p[0]+dx, p[1]+dy])];
+    quad.push([quad[0][0], quad[0][1]]); polys.push([quad]);
+  }
+  return {type:'Feature', properties:{kind:'wood'}, geometry:{type:'MultiPolygon', coordinates:polys}};
+}
+// Taller assumed canopy only for small, distinct copses; broad woodland
+// gets a lower effective height so its shadow stays short and soft.
+function vegHeightFor(area){
+  if(area<2000) return WOOD_H;
+  if(area<30000) return 5.5;
+  return 4;
+}
+// Long shadows near sunrise/sunset are mostly penumbra: fade shadow
+// strength as the sun drops instead of keeping full darkness.
+var shadowStrength=1;
+function applyShadowPaint(){
+  if(!map || !layersReady) return;
+  try{
+    map.setPaintProperty('bldg-shadow','fill-opacity', state.opacity*shadowStrength);
+    map.setPaintProperty('veg-shadow','fill-opacity', state.opacity*0.5*shadowStrength);
+  }catch(e){}
+}
 function eachPolygon(geom, fn){
   if(!geom) return;
   var polys = geom.type==='Polygon' ? [geom.coordinates] : (geom.type==='MultiPolygon' ? geom.coordinates : []);
@@ -482,6 +562,8 @@ function computeShadows(){
   if(!map || !shadowSrc) return;
   var info=sunInfo();
   updateSunUI(info);
+  shadowStrength = info.altDeg>=12 ? 1 : (info.altDeg<=0.5 ? 0 : 0.45+0.55*(info.altDeg-0.5)/11.5);
+  applyShadowPaint();
   var feats=[], nb=0, nw=0;
   if(info.altDeg>0.5 && map.getZoom()>=15){
     var tanAlt=Math.tan(info.sun.altitude), sinAz=Math.sin(info.sun.azimuth), cosAz=Math.cos(info.sun.azimuth);
@@ -495,7 +577,7 @@ function computeShadows(){
           var key=ring[0][0].toFixed(6)+','+ring[0][1].toFixed(6)+','+h+','+ring.length;
           if(seen[key]) return; seen[key]=1;
           nb++;
-          var sf=shadowFeature(ring, h, 'bldg', tanAlt, sinAz, cosAz);
+          var sf=shadowFeature(ring, h, 'bldg', tanAlt, sinAz, cosAz, BLDG_MAX_LEN);
           if(sf) feats.push(sf);
         });
         if(feats.length>24000) break;
@@ -506,9 +588,13 @@ function computeShadows(){
         eachPolygon(vfs[k].geometry, function(ring){
           var key='w'+ring[0][0].toFixed(6)+','+ring[0][1].toFixed(6)+','+ring.length;
           if(seen[key]) return; seen[key]=1;
-          nw++;
-          var sf=shadowFeature(ring, WOOD_H, 'wood', tanAlt, sinAz, cosAz);
-          if(sf) feats.push(sf);
+          var ms=ringAreaSpan(ringToMetres(ring).pts);
+          // A big mountain forest is a canopy, not one obstacle: giving the
+          // whole polygon one height throws a long, straight, unnaturally
+          // dark shadow across the slope, so large woodland casts none.
+          if(ms.area>VEG_MAX_AREA || ms.spanX>VEG_MAX_SPAN || ms.spanY>VEG_MAX_SPAN) return;
+          var sf=vegShadowFeature(ring, vegHeightFor(ms.area), tanAlt, sinAz, cosAz);
+          if(sf){ nw++; feats.push(sf); }
         });
       }
     }catch(e){ /* source not loaded yet; the idle/sourcedata pass retries */ }
@@ -532,32 +618,11 @@ function updateStatus(info){
     setStatus('<strong>'+escHtml(areaLabel)+'</strong> · 建物 '+lastCounts.b+'棟 · 樹林 '+lastCounts.w+'か所（ベクタータイル）<br>いまは夜（太陽高度 '+info.altDeg.toFixed(1)+'°）のため影は出ていません。時刻を動かすと影が出ます。');
     return;
   }
-  setStatus('<strong>'+escHtml(areaLabel)+'</strong> · 建物 '+lastCounts.b+'棟 · 樹林 '+lastCounts.w+'か所（ベクタータイル / OpenStreetMap）<br>影はタイルの高さと太陽高度から計算した推定です。3D表示では建物がタイルの高さぶん立ち上がります。');
+  setStatus('<strong>'+escHtml(areaLabel)+'</strong> · 建物 '+lastCounts.b+'棟 · 樹林 '+lastCounts.w+'か所（ベクタータイル / OpenStreetMap）<br>影はタイルの高さと太陽高度から計算した推定です。樹林の影は林の大きさに合わせて弱めにし、大きな山林はまっすぐな影を落としません。3D表示では建物がタイルの高さぶん立ち上がります。');
 }
 function setStatus(html){ $('status').innerHTML=html; }
 function setLoading(on){ $('loadbar').classList.toggle('show', on); }
 
-// ---------- Places ----------
-function jumpTo(lat, lng, label){
-  areaLabel=label; labelLock=true;
-  var sl=$('subLabel'); if(sl) sl.textContent=label+' · ベクタータイル方式';
-  if(map) map.flyTo({center:[lng,lat], zoom:16, essential:true});
-}
-function searchPlace(q){
-  setLoading(true);
-  fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=jp&accept-language=ja&q='+encodeURIComponent(q))
-    .then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); })
-    .then(function(res){
-      setLoading(false);
-      if(res && res.length){
-        var name=(res[0].display_name||q).split(',')[0];
-        jumpTo(parseFloat(res[0].lat), parseFloat(res[0].lon), name);
-      } else {
-        showToast('「'+q+'」が見つかりませんでした');
-      }
-    })
-    .catch(function(){ setLoading(false); showToast('場所の検索に失敗しました。通信環境をご確認ください'); });
-}
 var toastTimer=null;
 function showToast(msg){
   var t=$('toast'); t.textContent=msg; t.classList.add('show');
@@ -602,7 +667,7 @@ function initMap(){
     shadowSrc=map.getSource('shadow-src');
     map.addLayer({id:'veg-shadow', type:'fill', source:'shadow-src',
       filter:['==',['get','kind'],'wood'],
-      paint:{'fill-color':'#0a1f0c', 'fill-opacity':state.opacity*0.9}}, firstSymbol);
+      paint:{'fill-color':'#0a1f0c', 'fill-opacity':state.opacity*0.5}}, firstSymbol);
     map.addLayer({id:'bldg-shadow', type:'fill', source:'shadow-src',
       filter:['==',['get','kind'],'bldg'],
       paint:{'fill-color':'#05080e', 'fill-opacity':state.opacity}}, firstSymbol);
@@ -647,7 +712,7 @@ function initMap(){
       }
       if(state.showVeg){
         var vs=map.queryRenderedFeatures(e.point, {layers:['veg-shadow']});
-        if(vs && vs.length){ showToast('樹林 · 影の計算は高さ '+WOOD_H+'m と推定'); }
+        if(vs && vs.length){ showToast('樹林の影 · 林の大きさに合わせた推定（大きな山林は影を落としません）'); }
       }
     }catch(err){ /* layer not ready */ }
   });
@@ -665,15 +730,16 @@ function downloadStandalone(btn){
     var lb=clone.querySelector('#loadbar'); if(lb) lb.classList.remove('show');
     var ts=clone.querySelector('#toast'); if(ts){ ts.classList.remove('show'); ts.textContent=''; }
     var pb=clone.querySelector('#panelBody'); if(pb) pb.classList.remove('hide');
-    var lg=clone.querySelector('#legendBody'); if(lg) lg.classList.remove('hide');
+    var sp=clone.querySelector('#shadowSettings'); if(sp) sp.classList.add('hide');
+    var bs=clone.querySelector('#btnSettings'); if(bs){ bs.classList.remove('active'); bs.setAttribute('aria-expanded','false'); }
+    var csh=clone.querySelector('#chkShadow'); if(csh) csh.setAttribute('checked','');
+    var cvg=clone.querySelector('#chkVeg'); if(cvg) cvg.setAttribute('checked','');
     var bp=clone.querySelector('#btnPanel'); if(bp){ bp.textContent='地図を見る'; bp.setAttribute('aria-expanded','true'); }
-    var bl2=clone.querySelector('#btnLegend'); if(bl2){ bl2.textContent='閉じる'; bl2.setAttribute('aria-expanded','true'); }
     var sl=clone.querySelector('#timeSlider'); if(sl) sl.setAttribute('value', String(state.minutes));
     var di=clone.querySelector('#dateInput'); if(di) di.setAttribute('value', $('dateInput').value);
     var subl=clone.querySelector('#subLabel'); if(subl) subl.textContent='日本全域 · ベクタータイル方式';
     var orng=clone.querySelector('#opacityRange'); if(orng) orng.setAttribute('value','48');
     var oval=clone.querySelector('#opacityVal'); if(oval) oval.textContent='48%';
-    var sin=clone.querySelector('#searchInput'); if(sin) sin.setAttribute('value','');
     clone.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-mode')==='2d'); });
     var html='<!doctype html>\n'+clone.outerHTML;
     var blob=new Blob([html],{type:'text/html'});
@@ -743,25 +809,35 @@ document.addEventListener('DOMContentLoaded', function(){
     setTimeout(function(){ if(map) map.resize(); }, 80);
   }
   $('btnPanel').addEventListener('click', function(){ setPanel($('panelBody').classList.contains('hide')); });
-  function setLegend(open){
-    $('legendBody').classList.toggle('hide', !open);
-    $('btnLegend').textContent= open? '閉じる' : '開く';
-    $('btnLegend').setAttribute('aria-expanded', open? 'true':'false');
+  function setSettings(open){
+    $('shadowSettings').classList.toggle('hide', !open);
+    $('btnSettings').classList.toggle('active', open);
+    $('btnSettings').setAttribute('aria-expanded', open? 'true':'false');
   }
-  $('btnLegend').addEventListener('click', function(){ setLegend($('legendBody').classList.contains('hide')); });
-  if(window.matchMedia('(max-width: 719px)').matches){ setPanel(false); setLegend(false); }
+  $('btnSettings').addEventListener('click', function(){ setSettings($('shadowSettings').classList.contains('hide')); });
+  $('btnSettingsClose').addEventListener('click', function(){ setSettings(false); });
+  document.addEventListener('keydown', function(e){ if(e.key==='Escape') setSettings(false); });
+  document.addEventListener('click', function(e){
+    if($('shadowSettings').classList.contains('hide')) return;
+    if(e.target.closest && (e.target.closest('#shadowSettings') || e.target.closest('#btnSettings'))) return;
+    setSettings(false);
+  });
+  if(window.matchMedia('(max-width: 719px)').matches){ setPanel(false); }
 
-  $('timeSlider').addEventListener('input', function(e){ state.minutes=parseInt(e.target.value,10); renderAll(); });
+  // Keep --tbh in sync with the bottom time bar's real height so the
+  // settings popover, toast and map controls always clear it.
+  function fitBar(){
+    var tb=$('timebar'); if(!tb) return;
+    document.documentElement.style.setProperty('--tbh', tb.offsetHeight+'px');
+  }
+  fitBar();
+  window.addEventListener('resize', fitBar);
+  setTimeout(fitBar, 300);
+
+  $('timeSlider').addEventListener('input', function(e){ if(state.playing) stopPlay(); state.minutes=parseInt(e.target.value,10); renderAll(); });
   $('dateInput').addEventListener('change', function(){ renderAll(); });
   $('btnNow').addEventListener('click', syncFromNow);
   $('btnPlay').addEventListener('click', function(){ state.playing? stopPlay(): startPlay(); });
-  $('btnSearch').addEventListener('click', function(){ var q=$('searchInput').value.trim(); if(q) searchPlace(q); });
-  $('searchInput').addEventListener('keydown', function(e){ if(e.key==='Enter'){ var q=e.target.value.trim(); if(q) searchPlace(q); } });
-  document.querySelectorAll('[data-place]').forEach(function(btn){
-    btn.addEventListener('click', function(){
-      jumpTo(parseFloat(btn.getAttribute('data-lat')), parseFloat(btn.getAttribute('data-lng')), btn.getAttribute('data-label'));
-    });
-  });
   $('chkShadow').addEventListener('change', function(e){
     state.showShadow=e.target.checked;
     if(map && layersReady) map.setLayoutProperty('bldg-shadow','visibility', state.showShadow? 'visible':'none');
@@ -773,10 +849,7 @@ document.addEventListener('DOMContentLoaded', function(){
   $('opacityRange').addEventListener('input', function(e){
     state.opacity=parseInt(e.target.value,10)/100;
     $('opacityVal').textContent=e.target.value+'%';
-    if(map && layersReady){
-      map.setPaintProperty('bldg-shadow','fill-opacity', state.opacity);
-      map.setPaintProperty('veg-shadow','fill-opacity', state.opacity*0.9);
-    }
+    applyShadowPaint();
   });
   document.querySelectorAll('[data-mode]').forEach(function(btn){
     btn.addEventListener('click', function(){
