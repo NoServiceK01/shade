@@ -813,7 +813,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 .legend summary{min-height:36px;display:flex;align-items:center;font-size:12.5px;font-weight:700;cursor:pointer}
 .legend ul{margin:6px 0 0 18px;padding:0;font-size:12.5px;line-height:1.6;color:var(--muted)}
 .swatch{display:inline-block;width:22px;height:10px;border-radius:3px;vertical-align:middle;margin-right:6px;border:1px solid rgba(0,0,0,.15)}
-.swatch.shadow{background:rgba(0,0,0,.38)}
+.swatch.shadow{background:rgba(0,0,0,.48)}
 .swatch.bldg{background:#cbd5e1;border-color:#94a3b8}
 .swatch.veg{background:#7fb069;border-color:#4c7a3f}
 
@@ -828,6 +828,12 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 .leaflet-control-zoom a{min-width:36px;min-height:36px;line-height:36px !important}
 @media (max-width:719px){ .leaflet-bottom.leaflet-left,.leaflet-bottom.leaflet-right{bottom:152px} }
 
+.search-row{display:flex;gap:8px;margin-top:12px}
+.search-input{flex:1;min-width:0;min-height:40px;border:1px solid var(--border);background:var(--panel2);color:var(--text);border-radius:999px;padding:6px 14px;font-size:13.5px;font-weight:600}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.chip{min-height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--border);background:var(--chip);color:var(--text);font-size:12.5px;font-weight:700}
+.chip:active{transform:scale(.97)}
+
 .loadbar{height:3px;background:var(--track);border-radius:999px;overflow:hidden;margin-top:10px;display:none}
 .loadbar.show{display:block}
 .loadbar i{display:block;height:100%;width:40%;background:var(--accent);border-radius:999px;animation:slide 1.1s ease-in-out infinite}
@@ -837,7 +843,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 </head>
 <body>
 
-<div id="map" aria-label="天神周辺の地図（OpenStreetMap）"></div>
+<div id="map" aria-label="日本各地の地図（OpenStreetMap）"></div>
 
 <section class="panel" aria-label="影の操作パネル">
   <div class="panel-top">
@@ -845,7 +851,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
       <div class="sun-orb" aria-hidden="true"><span>☀️</span></div>
       <div>
         <h1>影プロトタイプ</h1>
-        <div class="sub">天神周辺 · 地図は OpenStreetMap</div>
+        <div class="sub" id="subLabel">日本全域 · 地図は OpenStreetMap</div>
       </div>
     </div>
     <div class="panel-actions">
@@ -855,6 +861,23 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
   </div>
 
   <div id="panelBody">
+  <div class="search-row">
+    <input class="search-input" type="search" id="searchInput" placeholder="場所を検索（例：大阪城、札幌駅）" aria-label="場所を検索">
+    <button class="btn" id="btnSearch" type="button">探す</button>
+  </div>
+  <div class="chips" role="group" aria-label="主な都市へ移動">
+    <button type="button" class="chip" data-place data-label="天神" data-lat="33.58972" data-lng="130.39906">天神</button>
+    <button type="button" class="chip" data-place data-label="博多" data-lat="33.58988" data-lng="130.42062">博多</button>
+    <button type="button" class="chip" data-place data-label="東京" data-lat="35.68124" data-lng="139.76712">東京</button>
+    <button type="button" class="chip" data-place data-label="大阪" data-lat="34.70249" data-lng="135.49595">大阪</button>
+    <button type="button" class="chip" data-place data-label="名古屋" data-lat="35.17092" data-lng="136.88154">名古屋</button>
+    <button type="button" class="chip" data-place data-label="京都" data-lat="35.00365" data-lng="135.76223">京都</button>
+    <button type="button" class="chip" data-place data-label="札幌" data-lat="43.06856" data-lng="141.35078">札幌</button>
+    <button type="button" class="chip" data-place data-label="仙台" data-lat="38.26013" data-lng="140.88244">仙台</button>
+    <button type="button" class="chip" data-place data-label="広島" data-lat="34.39455" data-lng="132.45465">広島</button>
+    <button type="button" class="chip" data-place data-label="那覇" data-lat="26.21547" data-lng="127.68124">那覇</button>
+  </div>
+
   <div class="time-hero">
     <div class="big-time"><span id="timeText">14:45</span> <small>JST</small></div>
     <input class="date-input" type="date" id="dateInput" aria-label="日付">
@@ -878,12 +901,13 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
       <button type="button" data-mode="3d">3D</button>
     </div>
     <button class="btn hide" id="btnTileRetry" type="button">地図を再試行</button>
+    <button class="btn hide" id="btnRefetch" type="button">データを再取得</button>
   </div>
 
   <div class="subcontrols">
     <label class="toggle"><input type="checkbox" id="chkShadow" checked> 建物の影</label>
     <label class="toggle"><input type="checkbox" id="chkVeg" checked> 木・緑地の影</label>
-    <label class="opacity">影の濃さ <input type="range" id="opacityRange" min="10" max="70" value="32" aria-label="影の濃さ"> <span id="opacityVal">32%</span></label>
+    <label class="opacity">影の濃さ <input type="range" id="opacityRange" min="10" max="70" value="48" aria-label="影の濃さ"> <span id="opacityVal">48%</span></label>
   </div>
 
   <div class="loadbar" id="loadbar"><i></i></div>
@@ -900,7 +924,8 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
   <details>
     <summary>木や緑地の影はどう計算してる？</summary>
     <ul>
-      <li>OpenStreetMapの「木」の地点（天神周辺で30本）、樹林・林（58か所）、公園・庭園などの緑地（25か所）、草地（40か所）を収録しています（2026年11月28日取得）</li>
+      <li>建物・木・緑地のデータは、地図に表示しているエリアについて OpenStreetMap からその場で取得します（日本全域対応）。天神周辺だけは読み込みを速くするため、あらかじめ収録したデータ（2026年11月28日取得）を使います</li>
+      <li>対象は、OpenStreetMapの「木」の地点、樹林・林、公園・庭園などの緑地、草地です</li>
       <li>木の高さは、タグにあればその値、なければ 7m と推定。樹冠（葉の広がり）は半径 約2.5m の円として影を落とします</li>
       <li>樹林・林は高さ 8m、公園などの緑地はまばらな樹冠として高さ 5m・影は少し薄め、草地は影がほぼないため地面の色だけ表示します</li>
       <li>建物の高さは、タグがあればその値、階数があれば 階数 × 3.1m、どちらもなければ 3.1m と推定しています</li>
@@ -910,10 +935,10 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
   <details>
     <summary>GitHub Pagesに置く場合</summary>
     <ul>
-      <li>下のボタンで、このページを1ファイルにまとめた index.html をダウンロードします（建物と木・緑地のデータもファイルの中に入っているので、この1ファイルだけで動きます）。</li>
+      <li>下のボタンで、このページを1ファイルにまとめた index.html をダウンロードします（天神周辺の建物と木・緑地のデータはファイルの中に入っていて、ほかのエリアは開いた場所に応じて OpenStreetMap から取得します）。</li>
       <li>GitHubでPublicなリポジトリを作り、その index.html をアップロードします。</li>
       <li>リポジトリの Settings → Pages で公開元を「mainブランチのルート」にすると、数分で https://ユーザー名.github.io/リポジトリ名/ で公開されます。</li>
-      <li>公開先では、地図タイル（OpenStreetMap）は見る人のブラウザから直接読み込まれます。</li>
+      <li>公開先では、地図タイルや建物データは見る人のブラウザから OpenStreetMap に接続して読み込まれます（インターネット接続が必要です）。</li>
     </ul>
   </details>
   <p style="margin-top:8px"><button class="legend-btn" id="btnDownload" type="button" style="min-height:40px;padding:0 14px">GitHub Pages用 index.html をダウンロード</button></p>
@@ -963,20 +988,18 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
   };
 })();
 
-// ---------- State (Tenjin only, OSM only, canvas rendering) ----------
-// Lightweight rework: the previous version built one Leaflet SVG polygon per
-// building edge (tens of thousands of DOM nodes around Tenjin) and redrew all
-// of them on every slider tick. Everything is now drawn into ONE canvas:
-// shadows are merged into a handful of fill paths, off-screen features are
-// culled by bounding box, and redraws are throttled with requestAnimationFrame.
-// The baked data was also trimmed to Tenjin only (buildings 1.4MB -> 208KB,
-// vegetation 9KB), and the live Overpass fallback is gone.
+// ---------- State (Japan-wide: baked Tenjin + live Overpass fetch, canvas) ----------
+// Everything is drawn into ONE canvas: shadows are merged into a handful of
+// fill paths, off-screen features are culled by bounding box, and redraws are
+// throttled with requestAnimationFrame. Tenjin ships baked-in for an instant
+// first paint; every other area is fetched live from OpenStreetMap (Overpass)
+// per grid cell as the map moves, so the whole of Japan works.
 var CENTER={lat:33.58972, lng:130.39906, zoom:16, label:'天神'};
 var state={
   minutes: 14*60+45,
   playing:false,
   timer:null,
-  opacity:0.32,
+  opacity:0.48,
   showShadow:true,
   showVeg:true,
   mode:'2d'
@@ -1029,8 +1052,10 @@ function updateSunUI(info){
   else { phase.textContent='昼 · 影あり'; }
 }
 
-// ---------- Baked data (Tenjin only) ----------
+// ---------- Data: baked Tenjin + live Overpass fetch for everywhere else ----------
 var BAKED=null, VEG=null;
+var BAKED_BB=null;      // [s,w,n,e] covered by the baked Tenjin data
+var bakedReady=false;
 function loadJSON(url, inline){
   if(inline) return Promise.resolve(inline);
   return fetch(url).then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); }).catch(function(){ return null; });
@@ -1075,17 +1100,200 @@ function loadData(){
     loadJSON('data:application/json;base64,eyJ2IjoxLCJwbGFjZSI6InRlbmppbiIsImJib3giOlszMy41ODI3LDEzMC4zODgxLDMzLjU5NjcsMTMwLjQxMDFdLCJ0cmVlcyI6W1s5OTAsMTM0MCwwLCLjgq/jgrnjg47jgq0iXSxbNTYxLDExNDksMCwi44OI44Km44Kr44Ko44OHIl0sWzEwMTIsMTM1NywwLCLjgq/jgrnjg47jgq0iXSxbOTg0LDEzNjksMCwi44Kv44K544OO44KtIl0sWzk5NiwxMzgxLDAsIuOCr+OCueODjuOCrSJdLFsxMDExLDEzNzMsMCwi44Kv44K544OO44KtIl0sWzg2OCwxNjQ2LDBdLFs4NjksMTY1MCwwXSxbODcyLDE2NTUsMF0sWzg3NSwxNjU5LDBdLFs4NzksMTY2MiwwXSxbODgyLDE2NjYsMF0sWzg4NywxNjY2LDBdLFs4ODUsMTY2OSwwXSxbODg4LDE2NzIsMF0sWzM0OSw5MTQsMF0sWzMzOSw5MTksMF0sWzc1Niw3NjEsMF0sWzQ1MywxMTg2LDBdLFs0NTgsMTIwMSwwXSxbNDU3LDExOTgsMF0sWzg5Miw4MSwyMF0sWzY4NiwzOTIsNDBdLFszNDYsOTU1LDBdLFsxMzk1LDExMzAsMF0sWzEzODQsMTEyNywwXSxbNzkzLDEyMjIsNzBdLFs0NjIsMTEwOSwwXSxbNDYwLDExMTQsMF0sWzg3NSw3NTMsMCwi6YqA5p2PIl1dLCJwb2x5cyI6W1tbNjg0LDE1NjAsLTMsNCwxNSw1LDE5LDUsMTYsMiw2LDAsNywtMSw5LC0zLDYsLTIsMjUsLTExLDE0LC04LDQ4LC0yMywzLC03LC0zMCwtMTMwLC01LDIsLTc0LDIzLC03LDMsLTE5LDYsLTE2LDUsMSw3LDMsMTMsMywxMSwxLDQsNSwyMywxLDQsMiw5LDIsOSwtMTUsMjhdLDEsIuWkqeelnuS4reWkruWFrOWckiJdLFtbNjE3LDExNDIsLTgzLDcyLC0zMywtMTMwLDYsLTEsMTAsLTQsNDYsLTE3LDE3LC04LDEwLC0zXSwxLCLorablm7rlhazlnJIiXSxbWzEwNzksNTM1LC00MiwyMiw4LDIzLDEwLDE0LDI4LDQzLDMsMywzLDEsMjksLTE0LC0yOCwtNjZdLDEsIumVt+a1nOWFrOWckiJdLFtbMTAxNCwxNDg4LDIsLTMsLTE3LDQsLTUsMiwtMjMsOSwxLDEzLDUsMjAsOCwxNiwxNSwtMjldLDEsIuawtOS4iuWFrOWckiJdLFtbNzE5LDIwODEsLTcsOCwtMTksMTUsLTM3LDI2LC0xNyw5LC0xNiw4LDEsNCwyLDUsNiwwLDYsMyw4LDAsMTYsLTEsMzUsMCwwLC01LC04LDAsLTEsLTksMjIsLTEsMjIsLTI0LC0zLC00LDksLTEwLC0xNCwtMTldLDEsIua4hea1geWFrOWckiJdLFtbOTU5LDE1NTksLTUwLDMwLC00LC02LC0xOSwxMCwtNiwtMTUsLTEwLDUsLTMsMSwtOSw0LDgsMjIsLTE1LDksMTcsMzUsMjgsMzMsMywyLDE0LDE2LDMsLTksNCwtMTgsMiwtNSwzLC01LDMsLTcsNiwtNyw0LC02LC0zLC01LDIsLTMsMTEsLTIwLDExLC0yMSwtMTIsLTEzLDExLC0xMyw0LDIsMywtMywtMywtN10sMSwi5pen56aP5bKh55yM5YWs5Lya5aCC6LK06LOT6aSoIl0sW1sxNTQ5LDEwMTcsLTYsLTMsLTQ1LC0yMCwtNSwtMiwtOSwtNCwtNiwtMiwtMzEsLTE1LC0zOCwtMTYsLTE4LDE2LC0xNywxOCwtMywzLC00Myw0MywtNiw2LC0xNiwxNywtMjMsMjMsMCw2LDUsNSwyLDIsMywzLDM3LDM4LDMsMyw0LDQsNCw0LDE5LDIxLDYsNiwzMiwtMTMsNDAsLTE2LDQwLC0zNl0sMSwi6aCI5bSO5YWs5ZySIl0sW1szMTYsMTQ0OSwtNCwtOCw0LC0zLDQsOCwtNCw0XSwwXSxbWzc1OCwxMzE5LC03LC0zMSwtNCwtMTcsLTQ2LDE2LDExLDQ4XSwxLCLnpo/lsqHluILlvbnmiYDopb/lgbTjgbXjgozjgYLjgYTluoPloLQiXSxbWzEyNTAsMjA1MSwtNzMsMTAxLC02LDAsLTMsLTQsLTMsLTMsLTQxLC00NywyLC02LDI5LC01NSwyLC00LDIzLC00MiwxLC0zLDMsLTQsMiwtNCwyLC00LDYsNCwyMCwyMiwzLDMsMzMsMzcsMCw3XSwxLCLlhrfms4nlhazlnJIiXSxbWzUyMiwxOCwtMTIsMiw2LDU5LC05NSwxNCwtMTAsNiwxLDE4LDExNiwtMTQsMCwtMjhdLDBdLFtbMjg3LDExMzYsLTMsLTEsLTE1LDExLC0zMSwyOCwtNyw4LDIxLDEsMjAsLTEsMTEsMCw4LDAsOSwtMSw1LDAsMiwtNV0sMSwi5LuK5rOJ5YWs5ZySIl0sW1sxMDE0LDEzNzMsMCwtMywtMTIsNCwtMiwzLC0xMSwzLDEsM10sMV0sW1s4MDcsMTUxMiwtNCwtMSwtMiw0LC00LDAsLTQsMywtNSwwLC01LDIsLTQsLTEsLTUsMywtNCwyLC0zLC0xLC01LDIsLTIsNCwtNiwxLC0zLC0xLC0zLC0zLDAsLTUsMSwtNSwxLC00LC02LC0zLC0yLC01LDEsLTQsMiwtNCwtMiwtNSwyLC0yLC0yLC01LC0yLC00LC0xLC0zLC0yLC01LC0yLC0zLC0yLC01LC0xLC00LDAsLTYsNCwtNCw0LDAsLTIsLTUsMywtNCw1LC0yLDMsLTIsMywwLDQsMiwxLC0zLDIsLTEsNSwxLDMsLTIsMiwtMiw2LC0zLDQsMiw0LC0zLDMsLTIsMywzLDIsMywxLDMsMSw0LC0yLDIsLTIsNiwtNCwtMiwtMiwtMiwtMywwLC0zLC01LC00LDUsLTUsMSwtMywyLC0zLDMsLTIsMiwtNCwtMiwtMywzLC0zLC0yLC00LDIsLTQsMCwtMiw0LDIsNiwwLDQsLTEsNSw2LDAsMiw0LC0yLDcsNCwzLDAsNSwtMiwzLDMsNCwxLDMsMywxLDIsNCwtMiw2LDUsMSwyLDIsMiwtMywtMSwtNCwxLC00LDMsLTIsMCwtNCw0LDAsNCwyLDMsNCwyLDMsMywxLDIsLTUsNCwxLDUsMiwzLC0yLDQsLTQsMCwtNSwxLC00LC0xLC0yLDEsLTcsMCwtNSwxLC00LDAsLTUsMiwtNCwxLC02LC0xLC00LC0yLC0zLC00LDEsLTIsLTQsLTEsLTYsMywtNCw1LDMsMSw2LDQsLTIsMiw1LDUsMSwxLDMsMiw2LC0xLDYsLTEsNSwtNCwyLC0zLDIsLTEsMywxLDUsMCw2LDMsNCwxLDYsLTIsNiwtNCwxLDAsNSw0LC00LDUsMCw0LDIsLTIsMywtMywyLC0zLDEsLTEsNSw0LDIsNiwtMSwzLC0yLDEsLTUsNCwyLDMsMiwxLDIsNCwxLDMsMiwtMiw4LC0zLDIsLTMsMiwtMywxLC01LDMsLTUsMiwtNCwzLC01LDIsLTYsLTEsLTIsLTMsMCwtNSwtMSwtNSwtMSwtNSwzLC0yLDEsLTMsMCwtN10sMF0sW1s4MDgsMTQwOSwtMiw1LC0zLDUsLTEsMywtMSwzLC0zLDEsLTIsLTMsLTIsMiwtNCwtMiwtMywtMiwtMywxLC0zLC01LDEsLTUsMywxLDIsNCwyLC00LC0xLC0zLDIsLTIsNCwtMSwyLDMsMSwtNCw0LC00LDUsMCwyLDRdLDBdLFtbODE2LDE0MzgsLTYsLTEsLTIsLTMsLTEsLTMsLTEsLTMsMSwtNiwyLC0yLDMsLTMsLTEsLTUsNCwtMyw0LDIsMCw1LC0yLDMsLTMsMiwwLDUsLTIsMywzLDMsMSwzXSwwXSxbWzgyOSwxNDY4LC00LDAsLTQsMCwxLC01LDIsLTIsLTIsLTMsMSwtNCwtMiwtNCwtMywtNCwxLC03LDMsLTIsNCwyLDEsNSwwLDUsMSwzLC0yLDMsMiw0LDEsMywxLDRdLDBdLFtbNzI4LDE0NjIsLTYsLTMsLTQsMiwtMiwtMiwyLC03LC0zLC0yLC0zLDIsLTMsLTEsLTMsLTMsLTMsLTMsMCwtNSwtMiwtNSwyLC0yLDMsLTQsNywtMSwyLDUsMiw1LDAsNywyLDMsNCwtMyw0LDQsMiw0LDEsNSwtMSwzXSwwXSxbWzczNywxNDM5LC0yLDIsLTQsMCwtNSwzLC0yLC03LC0xLC01LC0xLC0zLC00LDMsLTMsLTQsLTEsLTUsMiwtMiw0LC0zLDUsLTIsNCwtMiw2LC0xLDMsLTIsNCw0LDUsMywyLDMsMCw1LDIsMywtMiw2LC01LDEsLTQsMiwwLC02LDQsLTIsMSwtNCwtNiwyLC00LDMsMiwzXSwwXSxbWzcxNywxNTQ4LC0xLDMsLTIsMywtNiwwLC00LDEsLTQsLTEsLTIsLTQsMiwtNCwtMSwtNSwyLC00LDIsLTQsMiwtMywyLC01LDIsLTMsMywyLC0yLDcsNCwzLC0xLDQsNCwxLDEsNF0sMF0sW1s3MzUsMTUwMSwtMywzLC01LC0yLDAsLTQsMywtMywxLC0zLC0yLC02LC0xLC0zLDEsLTQsLTIsLTUsLTEsLTMsMCwtNiw0LDIsMiw0LDEsMywxLDQsMiwzLDIsNCwxLDQsLTIsNCwxLDMsLTIsM10sMF0sW1s4MDksMTQ1MCwtNywtOSwtMTEsLTYsLTEyLC0xLC0xMyw0LC0xNCw0LC05LDMsLTYsNywtMSw4LDUsMTMsMiw1LDQsOCwwLDgsMSw5LDUsMTUsOSw1LDE4LC03LDExLC0zLDksLTMsNSwtMiw3LC05LDEsLTUsLTQsLTEwLC0xLC03LDUsLTEwXSwyXSxbWzEzNDgsODIwLDE2LC02LDIxLC0xMywtMjIsMTEsLTE2LDYsLTI5LDE3XSwyXSxbWzEyNzYsODYzLC0zMSwxOSwtMzIsMTksLTY0LDM2LDY1LC0zNSwzMSwtMTgsMzIsLTE5XSwyXSxbWzExOTYsMjA3NiwtNCwtMSwtMjEsLTIwLC03LC00LDMsLTE0LDYsLTEyLDQsLTksNCwtNyw1LC0xNCw4LDAsMywzLDcsOSwxMywyNywtMyw1LC0zLDYsMCw1XSwyXSxbWy01LDIwMjEsLTEwLC0zMCwxMCwyOSwyMCw2NSwtMTgsLTUwXSwwXSxbWzExNzcsMjE0MywzLC0yLC0xLC0yLC01LDAsLTEsMywxLDNdLDBdLFtbMTE3OSwyMTMyLDAsNCwyLDIsMywtMiwxLC00LC0zLC0yXSwwXSxbWzExNDMsMjExNSw0LDAsMiw0LDIsMiwzLDMsMSwzLDIsMywzLDEsNCwxLDIsNCwxLDMsNCwxLC0zLDIsMSw0LDAsNCwtNCwtMSwtMSwtMywtNCwtMiwtMSwtMiwtMiwtMywtNCwwLC0zLC0yLDAsLTQsMCwtNCwtNCwxLC00LC0xLDAsLTQsLTEsLTMsLTUsLTIsLTEsLTQsLTMsLTEsLTMsLTQsMSwtNSwzLC0zLDQsMCwzLDQsLTEsNSwzLDNdLDBdLFtbMTEzOSwyMDcxLC0yLDIsMSw0LDQsLTEsLTEsLTVdLDBdLFtbMTEzMSwyMDg0LDAsNCwzLC0yLC0yLC0zXSwwXSxbWzExMzMsMjA4MCwzLC0zLDEsNCwtMywxXSwwXSxbWzExNTUsMjA1OSw0LC0xLC0xLC00LC00LDAsLTMsMSwtMiwzLDIsNCw0LC0yXSwwXSxbWzExNDksMjA0MiwtMiwzLDIsMyw0LC0xLC0xLC00XSwwXSxbWzExNTEsMjAzOCw0LC0xLC0xLDUsLTMsLTJdLDBdLFtbMTE1NiwyMDMyLDMsMiwtMiwyXSwwXSxbWzExNjEsMjAzNSwzLDMsLTIsMiwtMywtM10sMF0sW1sxMTU2LDIwNDYsMiwtMyw0LDAsMiw0LC0yLDMsLTUsMF0sMF0sW1sxMTU5LDIwMjksMCwtNCwzLC00LDQsMSwyLDQsLTIsNCwtMywyXSwwXSxbWzExNjksMjAxNSw1LC0xLC0yLC0zLC0zLDFdLDBdLFtbMTE3OCwxOTkyLDAsLTQsMiwtNCw1LDEsMiwzLC0xLDUsLTIsMiwtMiwzLC01LC0yXSwwXSxbWzEyMjEsMjA4NiwyLDQsLTIsMywtNCwtMywtMSwtMywtMywxLDEsNCwtMywzLC00LDAsLTMsLTMsLTIsLTMsMSw1LDMsMiw0LDEsMiwzLDEsNCwtMywzLC00LC0xLC0xLC00LC01LC0xLC00LDAsLTMsLTMsMCwtNSwyLC0zLC0xLC00LDIsLTQsMywtMSwzLDMsMywtMywyLC00LDQsLTEsNCwyLDQsMiwzLDIsNCwxLC0xLDRdLDBdLFtbMTIzMiwyMDcxLC0xLC00LC0zLC0xLC0yLDMsMCwzLDEsNSwzLDMsMywtMiwyLC0zLC0yLC00XSwwXSxbWzEyNDgsMjA0MywtMSw1LC0zLC0xLC01LC0yLC0xLC00LDIsLTQsMywtMSwzLDMsMywxXSwwXSxbWzEyMzMsMjAzMywtMywtMSwtMSwtNSwyLC0zLDQsLTEsMiwzLDEsMiwyLDQsLTIsM10sMF0sW1sxMjI1LDIwMjIsLTIsLTMsMiwtMywzLDMsMiwzLC0yLDQsLTMsLTJdLDBdLFtbMTIxMCwyMDAwLDQsMiwxLDQsLTQsMSwtMiwtMiwwLC00XSwwXSxbWzEyMDMsMTk5OSwtMiwtNCwwLC00LDMsLTEsMywyLDIsNCwtMiw0XSwwXSxbWzExOTQsMTk5MCwtMiwtMywwLC00LDMsLTIsMywyLDEsMywxLDUsLTMsMiwtMywtMl0sMF0sW1sxMjE3LDIwMDcsMywxLDQsMywtMSw0LC0zLDIsLTMsLTIsLTEsLTRdLDBdLFtbMTE5NiwyMDA0LDMsLTEsLTEsLTUsLTQsLTEsLTIsMiwyLDVdLDBdLFtbMTE4OCwyMDIzLDAsLTQsMSwtNCwtMSwtNCwzLC0zLDQsMSwxLDMsLTEsNCwzLDEsMSw0LC0xLDMsLTUsMV0sMF0sW1sxMTg2LDIwNzcsLTIsNCwtMSw0LDMsMiwzLC0xLDEsLTQsMSwtMywtMiwtM10sMF0sW1sxMTg0LDIwOTAsNCwwLDMsNCwtMSw0LDMsMywtMSw0LC00LDEsLTIsLTMsLTIsLTIsLTMsLTQsMSwtNF0sMF0sW1sxMTg1LDIxMjIsLTMsMywxLDQsMywyLDMsLTEsMSwtNCwtMiwtNF0sMF0sW1sxMTg4LDIxMTUsMCw0LDMsMSwzLC0yLC0xLC00LC0zLC0yXSwwXSxbWzExOTYsMjEwNywtMiwzLDIsMyw0LC0yLC0xLC01XSwwXSxbWzExNzAsMjA1MSwwLDUsMywyLDQsLTIsMSwtNCwtMiwtNCwtNCwwXSwwXSxbWzEyMTEsMjAzMiwyLDQsMywtMiwtMiwtM10sMF0sW1sxMjAxLDIwMDYsMCw0LDQsLTEsMCwtNF0sMF0sW1sxMjA5LDIwNjMsLTIsNCwwLDQsNCwzLDQsLTIsMSwtNSwtMywtNF0sMF0sW1sxMTk2LDIwNTIsMSw0LDMsLTIsLTEsLTRdLDBdLFtbMTIwMSwyMDQyLDEsLTQsNCwtMSwzLDIsMSw0LC0xLDQsLTQsMSwtMywtMl0sMF0sW1sxMjAyLDIwMTcsLTIsMiwwLDQsMywyLDMsLTEsMSwtMywtMSwtNF0sMF0sW1sxMTkwLDIwNDksNCwxLDAsNCwtMiwzLC0zLC0xLC0xLC00XSwwXSxbWzExNzQsMjAzMCw0LC0xLDQsMywwLDYsLTMsNCwtNCwwLC0zLC0zLC0xLC01XSwwXSxbWzEzOTUsMTE1NSwtMzUsMTIsLTE5LC0yMSw1LC04LDUsLTQsNSwtMyw3LC0xLDcsMSw3LDQsNywzLDcsMV0sMl0sW1sxNDQwLDExMzYsLTMsMiwtMzgsMTUsLTQsLTE0LDYsLTIsNCwtNCwzLC00LDMsLTMsNCwtMiw2LC0xLDYsMSw2LDFdLDJdLFtbMTM4NSwxMTYxLDIsNCwzLC0yLC0yLC00XSwwXSxbWzEzODQsMTE0NSwyLDIsMywtMywtMSwtMywtNCwwXSwwXSxbWzEzODUsMTE0OCw0LDMsLTIsMywtMSw0LC00LC0xLDEsLTVdLDBdLFtbMTM2OSwxMTYzLDEsNCwzLC0yLC0xLC0zXSwwXSxbWzEzNjQsMTE0NywzLC0xLC0xLDRdLDBdLFtbMTM3NSwxMTYxLDAsLTUsMywtMiwzLDIsMCw0LC0zLDIsLTEsNCwtMywtMiwxLC0zXSwwXSxbWzY0OCwxMjAzLDM2LC0zMSwtMSwtNCwtMzcsMzEsLTEsM10sMl0sW1s1MzgsMTI5Nyw0MywtMzYsMTIsLTgsMjgsLTI1LC0yLC00XSwyXSxbWzI5MSwxNTE4LC03NCw2NywyNCwtMTgsMTksLTE0LDM0LC0zMV0sMl0sW1szODAsMTQ0MCwtMTIsMTEsMSwzLDEzLC0xMCwwLC00XSwyXSxbWzM1OCwxNDYwLC0xMywxMiwtNiw2LC03LDUsLTEwLDYsLTEzLDEyLDE0LC0xMCwxMSwtNSw2LC02LDcsLTYsMTMsLTEyXSwyXSxbWzUxMiwxMzI4LC00MCwzMywtMTQsOSwtMjksMjQsLTMzLDMyLDM0LC0zMCwyMywtMjAsMTQsLThdLDJdLFtbNDkwLDEzNjQsNCwxLDIsMywtNSw5LC04LDcsLTEzLDExLC0xLC0zLC0xLC00LDEsLTMsMiwtM10sMV0sW1s0OTYsMTM1OSwxNCwtMTMsNCwtMyw0LDIsNCw0LC0yMiwxOSwtMywtMywtMSwtM10sMV0sW1sxMjUsMTY2Nyw0LDIsLTQ5LDQ1LC0yNCwxOCwtNTEsNDVdLDJdLFtbMTM5LDE2NTYsMiwzLDU3LC01MSwtMTcsMTQsLTksNF0sMl0sW1sxMzY4LDkxMywtMSwwLC0xLDIsMSwxLDMwLDEzLDAsLTJdLDJdLFtbMTMxMiw4NzEsNSw2LDgsOSw5LDYsMiwyLDE3LDEzLC0xOSwtMTYsLTgsLTcsLTgsLThdLDJdLFtbOTUxLDk5MywtMTAsLTUzLC00LC0xMywtMTgsLTM5LDE3LDQwLDMsMTNdLDJdLFtbOTcwLDEwNzcsMiwwLC0zLC0xNywtMiwtMSwtMSwwLDAsMl0sMl0sW1s5NzIsMTA4OSwxMSw0Miw0LC0yLC0xMSwtNDJdLDJdLFtbMTAzNCwxMjc2LDQsLTQsLTM1LC03MSwwLDksMTQsMzEsMywzXSwyXSxbWzEwNDAsMTI3OCwtMywzLDM3LDcxXSwyXSxbWzEwOTUsMTM4NywtMywzLDMwLDU2LDIsLTJdLDJdLFtbMTE3NCwxNTIwLDEsNSw0LDUsMywtNSwtNiwtNV0sMl0sW1sxMTQyLDE0ODAsMTMsMTksNSwxMSw4LDgsLTEwLC0xNSwtMywtNiwtNSwtMTEsLTYsLTldLDJdLFtbNzQ2LDE4NywtMiwxLC0xNywtMTI1LDEsLTFdLDJdLFtbNzc0LDMzNCwtNywtNDEsLTIsLTE0LC0xMCwtNDksMTAsNTAsMSwxNF0sMl0sW1s4MDEsNDU2LDEsMCwtMjEsLTk1LC0xLDBdLDJdLFtbODMzLDYwMSwxLDAsLTI1LC0xMTMsLTEsMF0sMl0sW1s4NTksNzIxLDIsLTEsLTIzLC0xMDUsLTIsMV0sMl0sW1s5MTYsODgzLC0zMCwtNjQsLTExLC0yNiwtMywtMTIsLTMsLTE0LDQsMTUsMywxMSwxMSwyNV0sMl0sW1s3OTYsMTExMSwtMSwtNCwtNjEsMjQsLTUsMywtMTIsNywxNiwtNywxNSwtNSwxNywtNV0sMl0sW1s4NDIsMTA5MiwtMSwtNCwtMzUsMTQsMSw0XSwyXSxbWzkzNiwxMDU1LC0yMiw3LC05LDAsLTE3LDcsMTcsLTUsMTEsLTFdLDJdLFtbMTAzNiw5ODYsMCwxLDI0LC05LC0xLC0yXSwyXSxbWzEwNzUsOTcwLDAsMSw0NywtMTksMCwtMV0sMl0sW1sxMTU1LDk3Miw0MSw0MiwtNDAsLTQzXSwyXSxbWzc5MiwxMjQxLDkxLC0zNywxOCw3OSwyLC0yLDIsLTMsLTE1LC03MiwtMSwtMywtMywtMywtNCwwLC03MCwyOSwtOCw0LC0xMiw0LC0zLDIsMCw0LDE3LDc0LDMsMiwtMTcsLTc2XSwxXSxbWzkwNSwxMjkwLDMsMyw2LDI5LC0xLDYsLTMsNCwtMzgsMTUsLTEzLDcsLTM3LDE1LC00LC0yLC05LC0zOCwyLC0zLDksMzksODgsLTM2LC01LC0zNCwtMSwtNV0sMV0sW1s5MzMsMTM0MCwyMyw4NywzNCwtMTUsMzQsLTE0LDE0LC03LDE0LC02LDIsLTMsMiwtNSwtMSwtMTEsLTMsLTcsLTI3LC01NSw0LC0xLDMsMiwxMiwyMyw3LDEwLDEzLDI0LDIsMywxLDUsMCw2LC00LDUsLTMsMiwtNyw0LC0xNSw2LC0xNCw3LC0zMywxNCwtMzMsMTQsLTQsMSwtNCwtMiwtOCwtMzUsLTExLC00NywxLC00XSwxXSxbWzkxOCwxMjg2LDAsLTQsMiwtMiwxMyw0OSwtNCwwXSwxXSxbWzI1NCwxODEzLC02MywxNCwtNDEsMzMsMTYsMTIsMjcsLTYsNTgsLTEyLDMsLTQsOSwtMiwtNywtMzRdLDEsIuaYpeWQieWFrOWckiJdLFtbNDM2LDIwNzcsNiwzMywyNywtNywtNiwtMzNdLDEsIuWFrei7kuWxi+WFrOWckiJdLFtbMTA2MSwxMzk1LDUsNiwtNiw3LC04LDcsLTYsLTExXSwxLCLopb/kuK3mtLLlhazlnJIiXSxbWzk4NSwxNTMxLC0yLDMsLTQsLTEsLTIsLTUsLTEsLTQsMiwtNSw1LC0zLDEsNCwtMywzLC0xLDUsMywyXSwyXSxbWzkzNCwxNjEzLC02LDYsLTksLTksOSwyXSwyXSxbWzkyNCwxNjA1LDE3LC0xOCwxMCwxMiwtNCw4LC04LDIsLTEwLC0yXSwyXSxbWzkxNSwxNjA0LC00LC0xMCw0MywtMjgsLTIsNCwtMjksMjcsLTYsNV0sMl0sW1s3MywxMjczLDksMTgsLTIyLDE2LC0yMSwtNSwtMiwtNF0sMSwi6Jas6Zmi6KiY5b+15YWs5ZySIl0sW1sxMzE2LDEzOTAsNywtMTksLTM0LC0zNCwtMTYsMTBdLDFdLFtbNjU3LDYzMywyMSw4NiwtMTgsNywtMywtMTMsLTE1LDQsLTE4LC03M10sMV0sW1s5NSwxMDgwLC0xMywtMjIsNSwtNCwtMywtNiw0LC0zLC0zLC02LDgsLTcsMjAsLTEwLC0xNSwtMjUsMzUsNTgsLTI4LDI4LC01LC04XSwwXSxbWzg4NywxMzcwLDIzLDEwMiwtNiwyLC01LDMsLTUsMywtNCwzLC02LDMsLTQsMywtNSwzLC01LDQsLTUsNCwtNCwzLC00LDQsLTYsNSwtMywyLC0yOCwtMTIzXSwxLCLjgrnjg4bjg4Pjg5fjgqzjg7zjg4fjg7MiXSxbWzExNzQsMjE0MywtMzcsLTQzLDAsLTEwLDE4LC0yOSw0Miw0N10sMV1dfQ==', window.__BAKED_VEGETATION||null)
   ]).then(function(res){
     BAKED=res[0]; VEG=res[1];
-    if(BAKED && BAKED.places && BAKED.places.tenjin){ buildings=expandBuildings(BAKED.places.tenjin); }
+    if(BAKED && BAKED.places && BAKED.places.tenjin){ buildings=expandBuildings(BAKED.places.tenjin); BAKED_BB=BAKED.places.tenjin.bbox; }
     if(VEG){ expandVeg(VEG); }
     setLoading(false);
+    bakedReady=true;
+    markBakedCells();
     if(!buildings.length){
-      setStatus('<span class="warn">建物データを読み込めませんでした。</span> 通信環境をご確認のうえ、再読み込みしてください。太陽位置の計算はそのまま使えます。');
-    } else {
-      var withH=buildings.filter(function(b){return !b.estimated}).length;
-      setStatus('<strong>天神周辺</strong> · 建物 '+buildings.length+'棟（高さデータあり '+withH+'棟） · 木 '+vegTrees.length+'本 · 緑地など '+vegPolys.length+'か所（OpenStreetMap · 2026年11月28日取得）<br>影は太陽高度から計算した推定です。3D表示では建物と木が推定の高さぶん立ち上がります。');
+      setStatus('<span class="warn">同梱の建物データを読み込めませんでした。</span> 表示エリアのデータを OpenStreetMap から取得します…');
     }
+    ensureArea();
     requestDraw();
   });
+}
+
+// ---------- Live fetch (Overpass) ----------
+// The map is divided into 0.02° grid cells (~2km). Cells fully covered by the
+// baked Tenjin data start out marked as fetched; any other cell the user pans
+// to is fetched once from Overpass and merged (deduplicated by OSM id, and by
+// centroid against the baked bbox so Tenjin never doubles up).
+var CELL=0.02;
+var fetchedCells={}, fetchingCells={}, liveIds={};
+var areaBusy=false, pendingEnsure=false, areaLabel='天神', labelLock=false;
+var OVERPASS_EPS=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter','https://overpass.nchc.org.tw/api/interpreter'];
+function cellKey(iy,ix){ return iy+':'+ix; }
+function markBakedCells(){
+  if(!BAKED_BB) return;
+  var iy0=Math.floor(BAKED_BB[0]/CELL), iy1=Math.floor(BAKED_BB[2]/CELL);
+  var ix0=Math.floor(BAKED_BB[1]/CELL), ix1=Math.floor(BAKED_BB[3]/CELL);
+  for(var iy=iy0;iy<=iy1;iy++) for(var ix=ix0;ix<=ix1;ix++){
+    if(iy*CELL>=BAKED_BB[0] && (iy+1)*CELL<=BAKED_BB[2] && ix*CELL>=BAKED_BB[1] && (ix+1)*CELL<=BAKED_BB[3]){
+      fetchedCells[cellKey(iy,ix)]=1;
+    }
+  }
+}
+function inBaked(lat,lng){ return !!BAKED_BB && lat>=BAKED_BB[0] && lat<=BAKED_BB[2] && lng>=BAKED_BB[1] && lng<=BAKED_BB[3]; }
+function parseHeight(tags){
+  if(tags.height){ var h=parseFloat(String(tags.height).replace(',','.')); if(!isNaN(h)&&h>0) return {h:h, src:0}; }
+  var lv=parseFloat(tags['building:levels']);
+  if(!isNaN(lv)&&lv>0) return {h:lv*3.1, src:1};
+  return {h:3.1, src:2};
+}
+function simplifyRing(ring){
+  // Drop near-collinear points from live-fetched rings: many OSM ways carry
+  // redundant vertices along straight walls. Fewer points = less memory and
+  // fewer projection/shadow segments for the rest of the session.
+  if(ring.length<=5) return ring;
+  var out=[ring[0]];
+  for(var i=1;i<ring.length-1;i++){
+    var a=out[out.length-1], b=ring[i], c=ring[i+1];
+    var cross=(b[0]-a[0])*(c[1]-a[1])-(b[1]-a[1])*(c[0]-a[0]);
+    if(Math.abs(cross)>2e-10) out.push(b);
+  }
+  out.push(ring[ring.length-1]);
+  return out.length>=3? out: ring;
+}
+function vegCat(tags){
+  if(tags.natural==='wood' || tags.landuse==='forest') return 0;
+  if(tags.leisure==='park' || tags.leisure==='garden' || tags.leisure==='common' || tags.natural==='scrub') return 1;
+  if(tags.landuse==='meadow' || tags.landuse==='grass' || tags.natural==='grassland') return 2;
+  return -1;
+}
+function mergeLive(json){
+  if(!json || !json.elements) return;
+  json.elements.forEach(function(el){
+    var tags=el.tags||{};
+    if(el.type==='node' && tags.natural==='tree'){
+      var nk='n'+el.id; if(liveIds[nk]) return; liveIds[nk]=1;
+      if(inBaked(el.lat, el.lon)) return;
+      var th=parseFloat(tags.height), ok=(!isNaN(th)&&th>0);
+      vegTrees.push({lat:el.lat, lng:el.lon, height:ok? th:7, tagged:ok, name:tags.name||''});
+      return;
+    }
+    if(el.type!=='way' || !el.geometry || el.geometry.length<3) return;
+    var wk='w'+el.id; if(liveIds[wk]) return; liveIds[wk]=1;
+    var ring=[], bs=Infinity, bw=Infinity, bn=-Infinity, be=-Infinity, slat=0, slng=0;
+    el.geometry.forEach(function(g){
+      ring.push([g.lat,g.lon]); slat+=g.lat; slng+=g.lon;
+      if(g.lat<bs)bs=g.lat; if(g.lat>bn)bn=g.lat; if(g.lon<bw)bw=g.lon; if(g.lon>be)be=g.lon;
+    });
+    var cy=slat/ring.length, cx=slng/ring.length;
+    if(inBaked(cy,cx)) return; // already in the baked Tenjin data
+    ring=simplifyRing(ring);
+    if(tags.building){
+      var ph=parseHeight(tags);
+      buildings.push({ring:ring, height:ph.h, estimated:ph.src!==0, source:SRC_LABEL[ph.src], name:tags.name||'', bb:[bs,bw,bn,be], cy:cy});
+    } else {
+      var cat=vegCat(tags); if(cat<0) return;
+      vegPolys.push({ring:ring, cat:cat, name:tags.name||'', bb:[bs,bw,bn,be], cy:cy});
+    }
+  });
+}
+function overpassQuery(bb){
+  var b=bb[0].toFixed(5)+','+bb[1].toFixed(5)+','+bb[2].toFixed(5)+','+bb[3].toFixed(5);
+  return '[out:json][timeout:30];('
+    +'way["building"]('+b+');'
+    +'node["natural"="tree"]('+b+');'
+    +'way["natural"~"^(wood|scrub|grassland)$"]('+b+');'
+    +'way["landuse"~"^(forest|meadow|grass)$"]('+b+');'
+    +'way["leisure"~"^(park|garden|common)$"]('+b+');'
+    +');out geom 12000;';
+}
+function fetchBBox(bb){
+  var body='data='+encodeURIComponent(overpassQuery(bb));
+  function attempt(i){
+    if(i>=OVERPASS_EPS.length) return Promise.resolve(null);
+    var ctrl=('AbortController' in window)? new AbortController(): null;
+    var to=ctrl? setTimeout(function(){ ctrl.abort(); }, 45000): null;
+    return fetch(OVERPASS_EPS[i], {method:'POST', headers:{'Content-Type':'application/x-www-form-urlencoded'}, body:body, signal: ctrl? ctrl.signal: undefined})
+      .then(function(r){ if(to) clearTimeout(to); if(!r.ok) throw new Error('http '+r.status); return r.json(); })
+      .catch(function(){ if(to) clearTimeout(to); return attempt(i+1); });
+  }
+  return attempt(0);
+}
+function showRefetch(show){ var b=$('btnRefetch'); if(b) b.classList.toggle('hide', !show); }
+function escHtml(s){ return String(s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+function updateAreaStatus(){
+  if(!map) return;
+  var b=map.getBounds(), s=b.getSouth(), w=b.getWest(), n=b.getNorth(), e=b.getEast();
+  function inB(bb){ return bb[2]>=s && bb[0]<=n && bb[3]>=w && bb[1]<=e; }
+  var nb=0, withH=0, i;
+  for(i=0;i<buildings.length;i++){ if(inB(buildings[i].bb)){ nb++; if(!buildings[i].estimated) withH++; } }
+  var nv=0; for(i=0;i<vegPolys.length;i++){ if(inB(vegPolys[i].bb)) nv++; }
+  var nt=0; for(i=0;i<vegTrees.length;i++){ var t=vegTrees[i]; if(t.lat>=s&&t.lat<=n&&t.lng>=w&&t.lng<=e) nt++; }
+  setStatus('<strong>'+escHtml(areaLabel)+'</strong> · 建物 '+nb+'棟（高さデータあり '+withH+'棟） · 木 '+nt+'本 · 緑地など '+nv+'か所（OpenStreetMap）<br>影は太陽高度から計算した推定です。3D表示では建物と木が推定の高さぶん立ち上がります。');
+}
+function ensureArea(){
+  if(!map || !bakedReady) return;
+  if(areaBusy){ pendingEnsure=true; return; }
+  if(map.getZoom()<15){
+    setStatus('建物が見える縮尺までズームインすると、表示エリアの建物・植生を OpenStreetMap から自動で取得して影を表示します。読み込み済みのエリアではそのまま影が見られます。');
+    return;
+  }
+  var b=map.getBounds();
+  var iy0=Math.floor(b.getSouth()/CELL), iy1=Math.floor(b.getNorth()/CELL);
+  var ix0=Math.floor(b.getWest()/CELL), ix1=Math.floor(b.getEast()/CELL);
+  var missing=[], iy, ix;
+  for(iy=iy0;iy<=iy1;iy++) for(ix=ix0;ix<=ix1;ix++){
+    var k=cellKey(iy,ix);
+    if(!fetchedCells[k] && !fetchingCells[k]) missing.push([iy,ix]);
+  }
+  if(!missing.length){ showRefetch(false); updateAreaStatus(); return; }
+  var jobs;
+  if(missing.length>8){
+    jobs=[{bbox:[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()], cells:missing}];
+  } else {
+    jobs=missing.map(function(c){ return {bbox:[c[0]*CELL, c[1]*CELL, (c[0]+1)*CELL, (c[1]+1)*CELL], cells:[c]}; });
+  }
+  jobs.forEach(function(j){ j.cells.forEach(function(c){ fetchingCells[cellKey(c[0],c[1])]=1; }); });
+  areaBusy=true; setLoading(true);
+  setStatus('表示エリアの建物・植生を OpenStreetMap から取得しています…');
+  var anyFail=false;
+  (function next(idx){
+    if(idx>=jobs.length){
+      areaBusy=false; setLoading(false);
+      jobs.forEach(function(j){ j.cells.forEach(function(c){ delete fetchingCells[cellKey(c[0],c[1])]; }); });
+      // New features have no projected points yet: force a re-projection,
+      // otherwise fetched areas stay invisible until the next pan/zoom.
+      if(drawLayer){ drawLayer._projected=false; }
+      requestDraw();
+      if(anyFail){
+        showRefetch(true);
+        setStatus('<span class="warn">一部のエリアのデータを取得できませんでした。</span> データ配信（Overpass）が混み合っている可能性があります。「データを再取得」を押すか、少し待って地図を動かしてみてください。');
+      } else {
+        showRefetch(false);
+        updateAreaStatus();
+      }
+      if(pendingEnsure){ pendingEnsure=false; setTimeout(ensureArea, 250); }
+      return;
+    }
+    fetchBBox(jobs[idx].bbox).then(function(res){
+      if(res){ mergeLive(res); jobs[idx].cells.forEach(function(c){ fetchedCells[cellKey(c[0],c[1])]=1; }); }
+      else anyFail=true;
+      next(idx+1);
+    });
+  })(0);
+}
+function jumpTo(lat, lng, label){
+  areaLabel=label; labelLock=true;
+  var sl=$('subLabel'); if(sl) sl.textContent=label+' · 地図は OpenStreetMap';
+  if(map) map.setView([lat,lng], 16);
+}
+function searchPlace(q){
+  setLoading(true);
+  fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=jp&accept-language=ja&q='+encodeURIComponent(q))
+    .then(function(r){ if(!r.ok) throw new Error('http '+r.status); return r.json(); })
+    .then(function(res){
+      setLoading(false);
+      if(res && res.length){
+        var name=(res[0].display_name||q).split(',')[0];
+        jumpTo(parseFloat(res[0].lat), parseFloat(res[0].lon), name);
+      } else {
+        showToast('「'+q+'」が見つかりませんでした');
+      }
+    })
+    .catch(function(){ setLoading(false); showToast('場所の検索に失敗しました。通信環境をご確認ください'); });
 }
 function setStatus(html){ $('status').innerHTML=html; }
 function setLoading(on){ $('loadbar').classList.toggle('show', on); }
@@ -1113,36 +1321,68 @@ var DrawLayer=L.Layer.extend({
     var m=this._map, size=m.getSize();
     var topLeft=m.containerPointToLayerPoint([0,0]);
     L.DomUtil.setPosition(this._canvas, topLeft);
-    var dpr=window.devicePixelRatio||1;
-    this._canvas.width=size.x*dpr; this._canvas.height=size.y*dpr;
+    // Rasterising the full-window canvas is the main CPU cost, and it scales
+    // with pixel count: cap the backing store at 1.5x, and drop to 1x while
+    // the time/opacity sliders are being dragged or during playback
+    // (setLowRes). The overlay is soft shapes, so the difference is invisible
+    // in practice but the fill work drops by more than half on retina PCs.
+    var dpr=this._lowRes? 1 : Math.min(window.devicePixelRatio||1, 1.5);
+    this._canvas.width=Math.round(size.x*dpr); this._canvas.height=Math.round(size.y*dpr);
     this._canvas.style.width=size.x+'px'; this._canvas.style.height=size.y+'px';
     this._dpr=dpr; this._size=size; this._topLeft=topLeft;
     this._projected=false;
     this._schedule();
   },
+  setLowRes:function(on){
+    if(this._lowRes===on) return;
+    this._lowRes=on;
+    if(this._map) this._reset();
+  },
   _projectAll:function(){
-    // Project every feature to screen px once per view change. Time, opacity
+    // Project features to screen px once per view change. Time, opacity
     // and 2D/3D changes reuse this cache, so dragging the time slider only
     // recomputes shadow offsets instead of re-projecting thousands of rings.
-    var i;
+    // Culling is done in lat/lng space first (cheap number compares against
+    // the padded view bounds): with data fetched for many areas, most
+    // features are far off-screen and never reach the projection math at all.
+    var bnd=this._map.getBounds();
+    var s=bnd.getSouth(), w=bnd.getWest(), n=bnd.getNorth(), e=bnd.getEast();
+    var size=this._size||{x:1200,y:900};
+    var latSpan=n-s, lngSpan=e-w;
+    var fLat=latSpan*(700/size.y), fLng=lngSpan*(700/size.x);   // far pad (~shadow reach)
+    var nLat=latSpan*(60/size.y), nLng=lngSpan*(60/size.x);    // near pad (footprints)
+    var i, f;
     for(i=0;i<buildings.length;i++){
-      var b=buildings[i];
-      b._pts = this._inView(b.bb,700) ? this._ringPts(b.ring) : null;
-      b._near = b._pts ? this._inView(b.bb,60) : false;
+      f=buildings[i];
+      var inFar = f.bb[2]>=s-fLat && f.bb[0]<=n+fLat && f.bb[3]>=w-fLng && f.bb[1]<=e+fLng;
+      f._pts = inFar ? this._ringPts(f.ring) : null;
+      f._near = f._pts ? (f.bb[2]>=s-nLat && f.bb[0]<=n+nLat && f.bb[3]>=w-nLng && f.bb[1]<=e+nLng) : false;
+      if(f._pts){
+        var cxm=0, cym=0, q;
+        for(q=0;q<f._pts.length;q++){ cxm+=f._pts[q][0]; cym+=f._pts[q][1]; }
+        f._cx=cxm/f._pts.length; f._cy=cym/f._pts.length; // centroid cached for 3D shading
+      }
     }
     for(i=0;i<vegPolys.length;i++){
-      var v=vegPolys[i];
-      v._pts = this._inView(v.bb,700) ? this._ringPts(v.ring) : null;
+      f=vegPolys[i];
+      f._pts = (f.bb[2]>=s-fLat && f.bb[0]<=n+fLat && f.bb[3]>=w-fLng && f.bb[1]<=e+fLng) ? this._ringPts(f.ring) : null;
     }
     for(i=0;i<vegTrees.length;i++){
-      vegTrees[i]._pt=this._proj(vegTrees[i].lat, vegTrees[i].lng);
-      vegTrees[i]._crown=null;
+      f=vegTrees[i];
+      f._pt = (f.lat>=s-fLat && f.lat<=n+fLat && f.lng>=w-fLng && f.lng<=e+fLng) ? this._proj(f.lat, f.lng) : null;
+      f._crown=null;
     }
+    // 3D draw order (painter's algorithm) is fixed per view: sort once here
+    // instead of filtering + sorting the whole set on every animation frame.
+    this._sorted3d=buildings.filter(function(b){ return b._near; });
+    this._sorted3d.sort(function(a,b){ return b.cy-a.cy; });
     var c=this._map.getCenter();
     var p0=this._proj(c.lat,c.lng);
-    var pn=offsetLatLng(c.lat,c.lng,0,1);
+    var pn=offsetLatLng(c.lat,c.lng,0,100);
     var p1=this._proj(pn[0],pn[1]);
-    this._pxM=Math.max(0.2, Math.abs(p1[1]-p0[1])); // px per meter at view centre
+    // px per meter at view centre; measured over 100m so the integer rounding
+    // inside latLngToLayerPoint cannot skew the scale
+    this._pxM=Math.max(0.2, Math.abs(p1[1]-p0[1])/100);
     this._projected=true;
   },
   _schedule:function(){
@@ -1181,6 +1421,7 @@ var DrawLayer=L.Layer.extend({
     var sh=new Array(n);
     for(i=0;i<n;i++) sh[i]=[pts[i][0]+dx, pts[i][1]+dy];
     this._path(ctx, sh);
+    if(Math.abs(dx)<=1.5 && Math.abs(dy)<=1.5) return; // sub-pixel shift: quads are invisible, skip 2/3 of the segments
     for(i=0;i<n;i++){
       j=(i+1)%n;
       ctx.moveTo(pts[i][0],pts[i][1]); ctx.lineTo(pts[j][0],pts[j][1]);
@@ -1202,12 +1443,18 @@ var DrawLayer=L.Layer.extend({
     // Per-meter shadow vector in screen px, and px-per-meter (for 3D lift)
     var dxm=0, dym=0, pxM=this._pxM||1;
     if(altDeg>0.5){
-      var len1=1/Math.tan(alt); // shadow length per 1m of height (uncapped; caps applied per feature)
-      var brg=info.sun.azimuth+Math.PI;
-      var c=this._proj(info.lat, info.lng);
-      var oe=offsetLatLng(info.lat, info.lng, len1*Math.sin(brg), len1*Math.cos(brg));
-      var e1=this._proj(oe[0], oe[1]);
-      dxm=e1[0]-c[0]; dym=e1[1]-c[1];
+      // Shadow vector per 1m of height, computed directly in screen px from
+      // the sun bearing and the px-per-meter scale. Do NOT derive it from the
+      // difference of two projected lat/lngs: that difference passes through
+      // latLngToLayerPoint's whole-pixel rounding and the pixel-origin
+      // arithmetic, and in practice collapsed to zero — the shadow paths then
+      // painted only the footprints themselves, so buildings looked shaded
+      // but no shadow ever extended beyond them (the long-standing
+      // "no shadows" bug). This form cannot collapse: it scales with height.
+      var lenPx=pxM/Math.tan(alt); // shadow length in px per 1m of height (caps applied per feature)
+      var brg=info.sun.azimuth+Math.PI; // shadow bearing: opposite the sun
+      dxm=lenPx*Math.sin(brg);   // east component
+      dym=-lenPx*Math.cos(brg);  // north component (screen y grows downward)
     }
     var hasShadow = altDeg>0.5;
     var op=state.opacity;
@@ -1304,12 +1551,11 @@ var DrawLayer=L.Layer.extend({
       ctx.strokeStyle='rgba(100,116,139,0.7)'; ctx.lineWidth=0.6; ctx.stroke();
     } else {
       // 2.5D extrusion: draw north buildings first so southern ones overlap
-      var sorted=buildings.filter(function(b){ return b._near; });
-      sorted.sort(function(a,b){ return b.cy-a.cy; });
+      // (order and centroids are cached in _projectAll, not recomputed per frame)
+      var sorted=this._sorted3d||[];
       for(i=0;i<sorted.length;i++){
         var bd=sorted[i], bp=bd._pts, lift=Math.min(bd.height*pxM, 110), n=bp.length, j2;
-        // centroid once per building (was recomputed for every edge)
-        var cxm=0, cym=0; for(var q=0;q<n;q++){ cxm+=bp[q][0]; cym+=bp[q][1]; } cxm/=n; cym/=n;
+        var cxm=bd._cx||0, cym=bd._cy||0;
         // side faces
         for(var f2=0;f2<2;f2++){
           ctx.beginPath();
@@ -1414,6 +1660,13 @@ function initMap(){
   map._tileLayer=tl;
   drawLayer=new DrawLayer();
   map.addLayer(drawLayer);
+  var moveTimer=null;
+  map.on('moveend', function(){
+    if(labelLock){ labelLock=false; }
+    else { areaLabel='表示エリア'; var sl=$('subLabel'); if(sl) sl.textContent='表示エリア · 地図は OpenStreetMap'; }
+    clearTimeout(moveTimer);
+    moveTimer=setTimeout(ensureArea, 700);
+  });
   loadData();
   setTimeout(function(){ if(map) map.invalidateSize(); },60);
   setTimeout(function(){ if(map) map.invalidateSize(); },500);
@@ -1441,6 +1694,11 @@ function downloadStandalone(btn){
       var bl=clone.querySelector('#btnLegend'); if(bl){ bl.textContent='閉じる'; bl.setAttribute('aria-expanded','true'); }
       var sl=clone.querySelector('#timeSlider'); if(sl) sl.setAttribute('value', String(state.minutes));
       var di=clone.querySelector('#dateInput'); if(di) di.setAttribute('value', $('dateInput').value);
+      var rf=clone.querySelector('#btnRefetch'); if(rf) rf.classList.add('hide');
+      var subl=clone.querySelector('#subLabel'); if(subl) subl.textContent='日本全域 · 地図は OpenStreetMap';
+      var orng=clone.querySelector('#opacityRange'); if(orng) orng.setAttribute('value','48');
+      var oval=clone.querySelector('#opacityVal'); if(oval) oval.textContent='48%';
+      var sin=clone.querySelector('#searchInput'); if(sin) sin.setAttribute('value','');
       clone.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-mode')==='2d'); });
       var s=document.createElement('script');
       s.textContent='window.__BAKED_BUILDINGS='+JSON.stringify(res[0]).replace(/</g,'\\u003c')+';window.__BAKED_VEGETATION='+JSON.stringify(res[1]).replace(/</g,'\\u003c')+';';
@@ -1475,10 +1733,12 @@ function syncFromNow(){
 }
 function stopPlay(){
   state.playing=false; clearInterval(state.timer); state.timer=null;
+  if(drawLayer) drawLayer.setLowRes(false);
   $('btnPlay').textContent='▶ 再生'; $('btnPlay').classList.remove('active');
 }
 function startPlay(){
-  state.playing=true; $('btnPlay').textContent='⏸ 一時停止'; $('btnPlay').classList.add('active');
+  state.playing=true; if(drawLayer) drawLayer.setLowRes(true);
+  $('btnPlay').textContent='⏸ 一時停止'; $('btnPlay').classList.add('active');
   state.timer=setInterval(function(){
     state.minutes=(state.minutes+5)%1440;
     $('timeSlider').value=state.minutes;
@@ -1509,7 +1769,8 @@ document.addEventListener('DOMContentLoaded', function(){
   $('btnLegend').addEventListener('click', function(){ setLegend($('legendBody').classList.contains('hide')); });
   if(window.matchMedia('(max-width: 719px)').matches){ setPanel(false); setLegend(false); }
 
-  $('timeSlider').addEventListener('input', function(e){ state.minutes=parseInt(e.target.value,10); renderAll(); });
+  $('timeSlider').addEventListener('input', function(e){ if(drawLayer) drawLayer.setLowRes(true); state.minutes=parseInt(e.target.value,10); renderAll(); });
+  $('timeSlider').addEventListener('change', function(){ if(drawLayer) drawLayer.setLowRes(false); });
   $('dateInput').addEventListener('change', function(){ renderAll(); });
   $('btnNow').addEventListener('click', syncFromNow);
   $('btnPlay').addEventListener('click', function(){ state.playing? stopPlay(): startPlay(); });
@@ -1517,9 +1778,18 @@ document.addEventListener('DOMContentLoaded', function(){
     $('btnTileRetry').classList.add('hide');
     if(map && map._tileLayer){ map._tileLayer.redraw(); setStatus('地図を読み込み直しています…'); }
   });
+  $('btnRefetch').addEventListener('click', function(){ showRefetch(false); ensureArea(); });
+  $('btnSearch').addEventListener('click', function(){ var q=$('searchInput').value.trim(); if(q) searchPlace(q); });
+  $('searchInput').addEventListener('keydown', function(e){ if(e.key==='Enter'){ var q=e.target.value.trim(); if(q) searchPlace(q); } });
+  document.querySelectorAll('[data-place]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      jumpTo(parseFloat(btn.getAttribute('data-lat')), parseFloat(btn.getAttribute('data-lng')), btn.getAttribute('data-label'));
+    });
+  });
   $('chkShadow').addEventListener('change', function(e){ state.showShadow=e.target.checked; renderAll(); });
   $('chkVeg').addEventListener('change', function(e){ state.showVeg=e.target.checked; renderAll(); });
-  $('opacityRange').addEventListener('input', function(e){ state.opacity=parseInt(e.target.value,10)/100; $('opacityVal').textContent=e.target.value+'%'; renderAll(); });
+  $('opacityRange').addEventListener('input', function(e){ if(drawLayer) drawLayer.setLowRes(true); state.opacity=parseInt(e.target.value,10)/100; $('opacityVal').textContent=e.target.value+'%'; renderAll(); });
+  $('opacityRange').addEventListener('change', function(){ if(drawLayer) drawLayer.setLowRes(false); });
   document.querySelectorAll('[data-mode]').forEach(function(btn){
     btn.addEventListener('click', function(){
       document.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.remove('active'); });
