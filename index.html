@@ -1151,7 +1151,11 @@ var DrawLayer=L.Layer.extend({
     this._raf=requestAnimationFrame(function(){ self._raf=null; self._draw(); });
   },
   _proj:function(lat,lng){
-    var p=this._map.project(L.latLng(lat,lng));
+    // Must be layer points (project() minus the pixel origin), NOT map.project():
+    // project() returns absolute projected pixels (~1e7 at z16) while _topLeft is
+    // a layer point near 0, so every feature was culled as off-screen and the
+    // canvas — buildings, vegetation and ALL shadows — stayed empty.
+    var p=this._map.latLngToLayerPoint(L.latLng(lat,lng));
     return [p.x-this._topLeft.x, p.y-this._topLeft.y];
   },
   _ringPts:function(ring){
