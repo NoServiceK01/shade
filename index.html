@@ -1261,6 +1261,8 @@ function profAt(pd, pv, D){
 // Point + tangent at distance D along a raw polyline path ({pts, cum}).
 function rawPathPoint(P, D){
   var pts=P.pts, cum=P.cum, total=P.total;
+  if(!pts || !pts.length) return {lat:33.59, lng:130.4, tx:1, ty:0};
+  if(pts.length<2) return {lat:pts[0][0], lng:pts[0][1], tx:1, ty:0};
   if(D<0) D=0; if(D>total) D=total;
   var lo=0, hi=cum.length-1;
   while(lo<hi){ var mid=(lo+hi)>>1; if(cum[mid]<D) lo=mid+1; else hi=mid; }
@@ -1398,7 +1400,26 @@ function routeForTrain(tr){
     if(profED.length && d < profED[profED.length-1]) d = profED[profED.length-1];
     profED.push(d); profEV.push(e);
   }
-  var prevNode = null;
+  var prevNode = null, legLaneK = 0;
+  // Between the same two nodes there may be two single tracks (a
+  // double-track stretch): pick the one on this train's running side.
+  function pickLaneEdge(step){
+    var want = runBase, bestE = null, bestScore = -1;
+    for(var eid in NET.edges){
+      var X = NET.edges[eid];
+      if(!X || X.xover) continue;
+      if(!((X.a===step.from && X.b===step.to) || (X.a===step.to && X.b===step.from))) continue;
+      var score = 0;
+      if(X.lane!=null){
+        var k = X.lane*edgeFrame(X);
+        if(Math.abs(k-want)<0.01) score = 3;
+        else if(k*want>0) score = 2;
+        else score = 0;
+      } else score = X.single ? 1 : 2;
+      if(score>bestScore){ bestScore = score; bestE = X; }
+    }
+    return bestE || NET.edges[step.e];
+  }
   for(var i=0;i<P.length;i++){
     var s = P[i].s, nid = nodeByStation[s];
     if(nid==null) return done({ok:false, missing:s});
@@ -1411,8 +1432,10 @@ function routeForTrain(tr){
     } else {
       var path = findPathEdges(prevNode, nid);
       if(!path) return done({ok:false, from:P[i-1].s, to:s});
+      legLaneK = 0;
       for(var pi=0; pi<path.length; pi++){
-        var step = path[pi], E = NET.edges[step.e];
+        var step = path[pi], E = pickLaneEdge(step);
+        var laneK = E.lane!=null ? E.lane*edgeFrame(E) : 0;
         var epts = (E.a===step.from) ? E.pts : E.pts.slice().reverse();
         var dBefore = cum[cum.length-1];
         for(var k=1;k<epts.length;k++){
@@ -1422,16 +1445,17 @@ function routeForTrain(tr){
           cum.push(cum[cum.length-1] + havM(last, p));
         }
         var dAfter = cum[cum.length-1];
-        if(E.total>400) profP((dBefore+dAfter)/2, E.single ? 0 : runBase);
+        if(E.total>400) profP((dBefore+dAfter)/2, E.lane!=null ? (runBase - laneK) : (E.single ? 0 : runBase));
+        legLaneK = laneK;
         var toNode = NET.nodes[step.to];
         if(step.to!==nid && toNode.kind==='st'){
           var sb = pi>0 ? NET.edges[path[pi-1].e].single : false;
-          profP(dAfter, (sb || E.single) ? 0 : platOffset(toNode.s, null, dir));
+          profP(dAfter, ((sb || E.single) && E.lane==null) ? 0 : platOffset(toNode.s, null, dir) - laneK);
           profE(dAfter, effElev(toNode.s));
         }
       }
       stopDist.push(cum[cum.length-1]);
-      profP(cum[cum.length-1], platOffset(s, P[i].tk, dir));
+      profP(cum[cum.length-1], platOffset(s, P[i].tk, dir) - legLaneK);
       profE(cum[cum.length-1], effElev(s));
     }
     prevNode = nid;
@@ -1441,6 +1465,41 @@ function routeForTrain(tr){
     profD:profD, profO:profO, profED:profED, profEV:profEV, frameSign: dir===0 ? 1 : -1};
   return done({ok:true, vp:vp});
 }
+// A polyline offset sideways from a point list, sampled every stepM
+// metres, returned as [lat,lng] points. Used to lay the two single
+// tracks that make up a double-track stretch: a double track is not a
+// centre line with two drawn sides any more, it is two independent
+// single tracks, each with its own geometry.
+function offsetPolyline(pts, off, stepM){
+  var P = {pts: pts.map(function(p){ return [p[0], p[1]]; })};
+  prepPath(P);
+  if(P.pts.length<2 || !(P.total>0)) return P.pts;
+  var out = [], step = stepM || 40;
+  var n = Math.max(1, Math.ceil(P.total/step));
+  for(var i=0;i<=n;i++){
+    var pp = rawPathPoint(P, P.total*i/n);
+    var kx = 111320*Math.cos(pp.lat*Math.PI/180);
+    out.push([+(pp.lat + (pp.tx*off)/111320).toFixed(6), +(pp.lng + (-pp.ty*off)/kx).toFixed(6)]);
+  }
+  return out;
+}
+// Chaikin corner cutting: smooth a hand-drawn polyline into a gentle
+// curve, Cities: Skylines style, keeping both endpoints fixed.
+function chaikinSmooth(pts, iters){
+  var cur = pts.map(function(p){ return [p[0], p[1]]; });
+  for(var k=0;k<(iters||1);k++){
+    if(cur.length<3) break;
+    var out = [cur[0]];
+    for(var i=0;i+1<cur.length;i++){
+      var a = cur[i], b = cur[i+1];
+      out.push([a[0]*0.75 + b[0]*0.25, a[1]*0.75 + b[1]*0.25]);
+      out.push([a[0]*0.25 + b[0]*0.75, a[1]*0.25 + b[1]*0.75]);
+    }
+    out.push(cur[cur.length-1]);
+    cur = out;
+  }
+  return cur;
+}
 // Build a network from the two OSM track paths (the default wiring):
 // one station node per station entry, one edge per inter-station
 // stretch, plus the connector between the two Nakasu-Kawabata entries
@@ -1449,7 +1508,19 @@ function routeForTrain(tr){
 function buildNetFromChains(mp, mStI, hp, hStI){
   var nodes = {}, edges = {}, nn = 0, ne = 0;
   function addNode(s, p){ var id = 'n'+(nn++); nodes[id] = {id:id, kind:'st', s:s, lat:p[0], lng:p[1]}; return id; }
-  function addEdge(a, b, pts, single){ var id = 'e'+(ne++); edges[id] = {id:id, a:a, b:b, pts:pts.map(function(p){ return [p[0], p[1]]; }), single:!!single}; return id; }
+  function addEdge(a, b, pts, single, lane){ var id = 'e'+(ne++); var cp = pts.map(function(p){ return [p[0], p[1]]; }); if(cp.length===1) cp = [cp[0], cp[0]]; var E = {id:id, a:a, b:b, pts:cp, single:!!single}; if(lane!=null) E.lane = lane; edges[id] = E; return id; }
+  // A double-track stretch is laid as two independent single tracks,
+  // each offset to its own side; both fan into the station nodes at
+  // the ends, like points (turnouts) do.
+  function addStretch(a, b, slice, single){
+    if(single || slice.length<2){ addEdge(a, b, slice, true); return; }
+    [RUN_HALF, -RUN_HALF].forEach(function(off){
+      var lp = offsetPolyline(slice, off, 40);
+      var na = nodes[a], nb = nodes[b];
+      lp[0] = [na.lat, na.lng]; lp[lp.length-1] = [nb.lat, nb.lng];
+      addEdge(a, b, lp, true, off);
+    });
+  }
   function singleFor(sA, sB){
     if(sA>=27 || sB>=27) return true;   // west of Chikuzen-Maebaru: single track
     var A = BASE_LAYOUT[sA], B = BASE_LAYOUT[sB];
@@ -1458,13 +1529,13 @@ function buildNetFromChains(mp, mStI, hp, hStI){
   var stNode = {}, s, i;
   for(s=0;s<=6;s++) stNode[s] = addNode(s, hp[hStI[s]]);
   for(s=7;s<=39;s++) stNode[s] = addNode(s, mp[mStI[s]]);
-  for(s=0;s<6;s++) addEdge(stNode[s], stNode[s+1], hp.slice(hStI[s], hStI[s+1]+1), singleFor(s, s+1));
-  for(s=7;s<39;s++) addEdge(stNode[s], stNode[s+1], mp.slice(mStI[s], mStI[s+1]+1), singleFor(s, s+1));
+  for(s=0;s<6;s++) addStretch(stNode[s], stNode[s+1], hp.slice(hStI[s], hStI[s+1]+1), singleFor(s, s+1));
+  for(s=7;s<39;s++) addStretch(stNode[s], stNode[s+1], mp.slice(mStI[s], mStI[s+1]+1), singleFor(s, s+1));
   var tail = hp[hStI[6]], jIdx = -1;
   for(i=0;i<mp.length;i++){ if(Math.abs(mp[i][0]-tail[0])<1e-9 && Math.abs(mp[i][1]-tail[1])<1e-9){ jIdx = i; break; } }
   if(jIdx<0) jIdx = mStI[11];
   var lo = Math.min(jIdx, mStI[11]), hi = Math.max(jIdx, mStI[11]);
-  addEdge(stNode[6], stNode[11], mp.slice(lo, hi+1), false);
+  addStretch(stNode[6], stNode[11], mp.slice(lo, hi+1), false);
   return {nodes:nodes, edges:edges, nextN:nn, nextE:ne};
 }
 function buildDefaultNet(){
@@ -1484,7 +1555,7 @@ function buildWire(){
     var eA = aN.kind==='st' ? effElev(aN.s) : (bN.kind==='st' ? effElev(bN.s) : 0);
     var eB = bN.kind==='st' ? effElev(bN.s) : (aN.kind==='st' ? effElev(aN.s) : 0);
     var zone = zoneOf(eA, eB);
-    var offs = E.single ? [0] : [RUN_HALF, -RUN_HALF];
+    var offs = (E.lane!=null || E.single) ? [0] : [RUN_HALF, -RUN_HALF];
     for(var oi=0; oi<offs.length; oi++){
       feats.push({type:'Feature', properties:{p:0, z:zone}, geometry:{type:'LineString', coordinates:wireSeg(E, 0, E.total, offs[oi])}});
     }
@@ -1510,7 +1581,7 @@ function buildWire(){
         var L = Math.min(75, E2.total);
         if(L<=0) continue;
         var dA = (E2.a===nid) ? 0 : E2.total-L, dB = (E2.a===nid) ? L : E2.total;
-        feats.push({type:'Feature', properties:{p:1, z:zoneS}, geometry:{type:'LineString', coordinates:wireSeg(E2, dA, dB, tracks[ti].off*edgeFrame(E2))}});
+        feats.push({type:'Feature', properties:{p:1, z:zoneS}, geometry:{type:'LineString', coordinates:wireSeg(E2, dA, dB, tracks[ti].off*edgeFrame(E2) - (E2.lane||0))}});
       }
     }
   }
@@ -1948,6 +2019,7 @@ function edFresh(){
   return {
     net: buildDefaultNet(),
     elev: {},      // station index -> height in metres (edited only)
+    place: {},     // station index -> {tk, side} : the platform point placed on a track
     stations: {}   // station index -> {tracks:[{name,off,siding,del}], mainK, mainN} (edited only)
   };
 }
@@ -1966,6 +2038,11 @@ var edStroke = null;       // {pts:[[lat,lng],...], startNode, endNode, startSpl
 var edPattern = 'double';  // pattern chosen for the next stretch: 'single' | 'double' | 'xover'
 var edXoverBoth = true;    // 渡り線 pattern: true = 両渡り (scissors), false = 片渡り
 var edX = null;            // first tap of a crossover: {e, along, pt}
+var edPlaceTk = null;      // platform (番線) index chosen in the station list for the next placement
+var edPlaceTkFor = -1;     // station index edPlaceTk belongs to
+var edHoverPt = null;      // cursor position while drawing (live preview end)
+var edDragDraw = null;     // drag-to-draw state: {pts, startSnap, active, downPt}
+var edJustDraggedAt = 0;   // timestamp of a finished drag-draw (its click is ignored)
 
 function stationCfg(s){
   if(ED.stations[s]) return ED.stations[s];
@@ -2064,18 +2141,20 @@ function currentLayout(){
     }
     var elev = effElev(s);
     elevOut[s] = elev;
-    stOut[s] = { name: nm, elev: elev, tracks: tracks, mainDown: cfg ? cfg.mainK : base.main[0], mainUp: cfg ? cfg.mainN : base.main[1] };
+    var stO = { name: nm, elev: elev, tracks: tracks, mainDown: cfg ? cfg.mainK : base.main[0], mainUp: cfg ? cfg.mainN : base.main[1] };
+    if(ED.place && ED.place[s]) stO.place = { track: ED.place[s].tk, side: ED.place[s].side };
+    stOut[s] = stO;
   });
   var nodesOut = [], edgesOut = [];
   if(ED.net){
     for(var nid in ED.net.nodes){ var nd = ED.net.nodes[nid]; nodesOut.push({id:nid, kind:nd.kind, station:(nd.kind==='st' ? nd.s : null), lat:nd.lat, lng:nd.lng}); }
-    for(var eid in ED.net.edges){ var eg = ED.net.edges[eid]; var eo = {id:eid, a:eg.a, b:eg.b, single:!!eg.single, pts:eg.pts}; if(eg.xover){ eo.xover = true; if(eg.xA) eo.xa = eg.xA; if(eg.xB) eo.xb = eg.xB; } edgesOut.push(eo); }
+    for(var eid in ED.net.edges){ var eg = ED.net.edges[eid]; var eo = {id:eid, a:eg.a, b:eg.b, single:!!eg.single, pts:eg.pts}; if(eg.lane!=null) eo.lane = eg.lane; if(eg.xover){ eo.xover = true; if(eg.xA) eo.xa = eg.xA; if(eg.xB) eo.xb = eg.xB; } edgesOut.push(eo); }
   }
   return {
     format: 'fukuchika-track-layout',
     version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ちます。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
     stationNames: TRAINDATA.stations.slice(),
     network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
@@ -2097,6 +2176,7 @@ function loadLayoutData(L){
       L.network.edges.forEach(function(e){
         if(!e || !e.id || !net.nodes[e.a] || !net.nodes[e.b] || !e.pts || !e.pts.length) return;
         var ne2 = {id:e.id, a:e.a, b:e.b, single:!!e.single, pts:e.pts.map(function(p){ return [+p[0], +p[1]]; })};
+        if(e.lane!=null) ne2.lane = +e.lane;
         if(e.xover){ ne2.xover = true; if(e.xa) ne2.xA = [+e.xa[0], +e.xa[1]]; if(e.xb) ne2.xB = [+e.xb[0], +e.xb[1]]; }
         net.edges[e.id] = ne2;
         var mm = String(e.id).match(/(\d+)$/); if(mm) net.nextE = Math.max(net.nextE, +mm[1]+1);
@@ -2114,7 +2194,7 @@ function loadLayoutData(L){
       net = buildNetFromChains(L.paths.main.pts, L.paths.main.stI, L.paths.hako.pts, L.paths.hako.stI);
     } else return false;
     ED.net = net;
-    ED.elev = {}; ED.stations = {};
+    ED.elev = {}; ED.stations = {}; ED.place = {};
     if(L.stations){
       for(var s2 in L.stations){
         var S = L.stations[s2]; if(!S) continue;
@@ -2124,6 +2204,7 @@ function loadLayoutData(L){
           mainK: (S.mainDown!=null ? +S.mainDown : null),
           mainN: (S.mainUp!=null ? +S.mainUp : null)
         };
+        if(S.place) ED.place[s2] = { tk: (S.place.track!=null ? +S.place.track : null), side: S.place.side || '' };
       }
     }
     if(L.stationElev) for(var s3 in L.stationElev){ if(ED.elev[s3]==null) ED.elev[s3] = +L.stationElev[s3]; }
@@ -2172,9 +2253,11 @@ function addJunction(p){
   ED.net.nodes[id] = {id:id, kind:'j', s:null, lat:p[0], lng:p[1]};
   return id;
 }
-function addNetEdge(a, b, pts, single){
+function addNetEdge(a, b, pts, single, lane){
   var id = 'e' + (ED.net.nextE++);
-  ED.net.edges[id] = {id:id, a:a, b:b, pts:pts.map(function(p){ return [p[0], p[1]]; }), single:!!single};
+  var E = {id:id, a:a, b:b, pts:pts.map(function(p){ return [p[0], p[1]]; }), single:!!single};
+  if(lane!=null) E.lane = lane;
+  ED.net.edges[id] = E;
   return id;
 }
 // A node position shifted by a stored (east, north) metre vector —
@@ -2195,48 +2278,117 @@ function syncEdgeEnds(nid){
 // one (the node's point stays as a shape vertex, so geometry survives).
 function removeNodeGeneric(nid){
   var inc = incidentEdges(nid);
-  if(inc.length===1){
-    delete ED.net.edges[inc[0]];
-  } else if(inc.length===2){
-    var e1 = ED.net.edges[inc[0]], e2 = ED.net.edges[inc[1]];
+  // Crossover diagonals (and station cross-links) just go away; the
+  // through tracks are then merged pairwise, one pair per track, so
+  // removing a station on a double-track stretch (four incident
+  // single tracks: two per side) reconnects both tracks.
+  var rest = [];
+  inc.forEach(function(eid){
+    var E = ED.net.edges[eid];
+    if(E && E.xover) delete ED.net.edges[eid];
+    else if(E) rest.push(eid);
+  });
+  function mergePair(e1id, e2id){
+    var e1 = ED.net.edges[e1id], e2 = ED.net.edges[e2id];
+    if(!e1 || !e2) return;
     var o1 = e1.a===nid ? e1.b : e1.a, o2 = e2.a===nid ? e2.b : e2.a;
-    if(e1 && e2 && o1!==o2){
-      var p1 = (e1.b===nid) ? e1.pts : e1.pts.slice().reverse();   // o1 -> node
-      var p2 = (e2.a===nid) ? e2.pts : e2.pts.slice().reverse();   // node -> o2
-      addNetEdge(o1, o2, p1.concat(p2.slice(1)), e1.single && e2.single);
+    if(o1===o2) return;
+    var p1 = (e1.b===nid) ? e1.pts : e1.pts.slice().reverse();
+    var p2 = (e2.a===nid) ? e2.pts : e2.pts.slice().reverse();
+    addNetEdge(o1, o2, p1.concat(p2.slice(1)), e1.single && e2.single, (e1.lane!=null && e1.lane===e2.lane) ? e1.lane : null);
+  }
+  if(rest.length===2){
+    mergePair(rest[0], rest[1]);
+    delete ED.net.edges[rest[0]]; delete ED.net.edges[rest[1]];
+  } else if(rest.length===1){
+    delete ED.net.edges[rest[0]];
+  } else if(rest.length>2){
+    var groups = {};
+    rest.forEach(function(eid){
+      var E = ED.net.edges[eid];
+      var key = E.lane!=null ? 'L' + E.lane : 'C';
+      (groups[key] = groups[key] || []).push(eid);
+    });
+    var used = {};
+    for(var key in groups){
+      var g = groups[key];
+      if(g.length===2){ mergePair(g[0], g[1]); used[g[0]] = 1; used[g[1]] = 1; }
     }
-    delete ED.net.edges[inc[0]]; delete ED.net.edges[inc[1]];
-  } else {
-    inc.forEach(function(eid){ delete ED.net.edges[eid]; });
+    rest.forEach(function(eid){ delete ED.net.edges[eid]; });
   }
   delete ED.net.nodes[nid];
 }
 function removeStationNode(s){
   var nid = nodeByStation[s];
   if(nid==null) return;
+  if(ED.place) delete ED.place[s];
   removeNodeGeneric(nid);
 }
 // Nearest point on any edge to a lat/lng (metre projection). The
 // result also carries `along`: the distance from the edge's a end to
 // the point, measured along the edge (used to place crossovers).
-function nearestEdgePoint(ll){
-  if(!ED.net) return null;
+function nearestPointOnEdge(eid, ll){
+  var E = ED.net.edges[eid]; if(!E) return null;
   var kx = 111320*Math.cos(ll[0]*Math.PI/180), ky = 111320;
-  var px = ll[1]*kx, py = ll[0]*ky, best = null;
-  for(var eid in ED.net.edges){
-    var E = ED.net.edges[eid], pts = E.pts;
-    for(var i=0;i+1<pts.length;i++){
-      var ax = pts[i][1]*kx, ay = pts[i][0]*ky, bx = pts[i+1][1]*kx, by = pts[i+1][0]*ky;
-      var dx = bx-ax, dy = by-ay, L2 = dx*dx + dy*dy || 1;
-      var t = ((px-ax)*dx + (py-ay)*dy)/L2; t = Math.max(0, Math.min(1, t));
-      var qx = ax+dx*t, qy = ay+dy*t, d = Math.sqrt((px-qx)*(px-qx) + (py-qy)*(py-qy));
-      if(!best || d<best.d){
-        var pt = [+(qy/ky).toFixed(6), +(qx/kx).toFixed(6)];
-        best = {e:eid, i:i, d:d, pt:pt, along:(E.cum ? E.cum[i] : 0) + havM(pts[i], pt)};
-      }
+  var px = ll[1]*kx, py = ll[0]*ky, pts = E.pts, best = null;
+  for(var i=0;i+1<pts.length;i++){
+    var ax = pts[i][1]*kx, ay = pts[i][0]*ky, bx = pts[i+1][1]*kx, by = pts[i+1][0]*ky;
+    var dx = bx-ax, dy = by-ay, L2 = dx*dx + dy*dy || 1;
+    var tt = ((px-ax)*dx + (py-ay)*dy)/L2; tt = Math.max(0, Math.min(1, tt));
+    var qx = ax+dx*tt, qy = ay+dy*tt, d = Math.sqrt((px-qx)*(px-qx) + (py-qy)*(py-qy));
+    if(!best || d<best.d){
+      var pt = [+(qy/ky).toFixed(6), +(qx/kx).toFixed(6)];
+      best = {e:eid, i:i, d:d, pt:pt, along:(E.cum ? E.cum[i] : 0) + havM(pts[i], pt)};
     }
   }
   return best;
+}
+function nearestEdgePoint(ll){
+  if(!ED.net) return null;
+  var best = null;
+  for(var eid in ED.net.edges){
+    if(ED.net.edges[eid].xover) continue;   // a crossover diagonal is not a place to connect or place a station
+    var r = nearestPointOnEdge(eid, ll);
+    if(r && (!best || r.d<best.d)) best = r;
+  }
+  return best;
+}
+// The other single track(s) running between the same two nodes as an
+// edge — the other half of a double-track stretch.
+function parallelEdges(eid){
+  var E = ED.net.edges[eid]; if(!E) return [];
+  var out = [];
+  for(var id2 in ED.net.edges){
+    if(id2===eid) continue;
+    var X = ED.net.edges[id2];
+    if(X.xover) continue;
+    if((X.a===E.a && X.b===E.b) || (X.a===E.b && X.b===E.a)) out.push(id2);
+  }
+  if(out.length || !E.pts || E.pts.length<2) return out;
+  // After splits and crossovers the two tracks of a double stretch no
+  // longer share node pairs; fall back to the track running alongside
+  // (its nearest point to this track's middle is only metres away).
+  var mid = E.pts[Math.floor(E.pts.length/2)], bestId = null, bestD = 7;
+  for(var id3 in ED.net.edges){
+    if(id3===eid) continue;
+    var Y = ED.net.edges[id3];
+    if(!Y || Y.xover || Y.lane==null) continue;
+    if(E.lane!=null && Y.lane*E.lane>0) continue;   // the opposite track, not the same side
+    var r = nearestPointOnEdge(id3, mid);
+    if(r && r.d<bestD){ bestD = r.d; bestId = id3; }
+  }
+  return bestId ? [bestId] : out;
+}
+// Which running side a track is on, in words: 下り線 / 上り線 / 単線.
+function laneSideLabel(E){
+  if(!E) return '単線';
+  if(E.lane!=null){
+    var k = E.lane*edgeFrame(E);
+    if(k>0.01) return '下り線';
+    if(k<-0.01) return '上り線';
+    return '単線';
+  }
+  return E.single ? '単線' : '複線（中心）';
 }
 // Split an edge at a point on it, inserting a junction node there, and
 // return the node id (or an existing endpoint's id when the point is
@@ -2262,8 +2414,8 @@ function splitEdgeAtPoint(eid, pt){
   else { left = E.pts.slice(0, bi+1).concat([pt]); right = [pt].concat(E.pts.slice(bi+1)); }
   var nid = 'n' + (ED.net.nextN++);
   ED.net.nodes[nid] = {id:nid, kind:'j', s:null, lat:left[left.length-1][0], lng:left[left.length-1][1]};
-  addNetEdge(E.a, nid, left, E.single);
-  addNetEdge(nid, E.b, right, E.single);
+  addNetEdge(E.a, nid, left, E.single, E.lane);
+  addNetEdge(nid, E.b, right, E.single, E.lane);
   delete ED.net.edges[eid];
   if(edSelEdge===eid){ edSelEdge = null; renderEdgeBody(); }
   refreshNet();
@@ -2291,16 +2443,33 @@ function placeStationAt(ll){
     if(!best){ showToast('配置できませんでした'); return; }
   }
   var E = ED.net.edges[best.e];
+  var side = laneSideLabel(E);
+  var pars = parallelEdges(best.e);
   var left = E.pts.slice(0, best.i+1).concat([best.pt]);
   var right = [best.pt].concat(E.pts.slice(best.i+1));
   var nid = 'n' + (ED.net.nextN++);
   ED.net.nodes[nid] = {id:nid, kind:'st', s:s, lat:best.pt[0], lng:best.pt[1]};
-  addNetEdge(E.a, nid, left, E.single);
-  addNetEdge(nid, E.b, right, E.single);
+  addNetEdge(E.a, nid, left, E.single, E.lane);
+  addNetEdge(nid, E.b, right, E.single, E.lane);
   delete ED.net.edges[best.e];
   if(edSelEdge===best.e) edSelEdge = null;
+  // The other track of a double-track stretch gets a junction at the
+  // same spot, linked across to the station, so trains on that track
+  // can also reach this station's platform point.
+  pars.forEach(function(peid){
+    var np = nearestPointOnEdge(peid, best.pt);
+    if(!np) return;
+    var jid = splitEdgeAtPoint(peid, np.pt);
+    if(jid && jid!==nid){
+      var lid = addNetEdge(nid, jid, [best.pt, np.pt], true);
+      ED.net.edges[lid].xover = true;
+    }
+  });
+  var tkSel = (edPlaceTkFor===s && edPlaceTk!=null) ? edPlaceTk : null;
+  ED.place[s] = { tk: tkSel, side: side };
+  refreshNet();
   applyLayout(); refreshEdSource(); renderStationBody(); renderNetStatus();
-  showToast(TRAINDATA.stations[s] + ' を配置しました');
+  showToast(TRAINDATA.stations[s] + (tkSel!=null ? '（' + trackName(s, tkSel) + '）' : '') + ' の点を ' + side + ' の上に配置しました');
 }
 // Unit tangent (east/north) at a station, in the line's Kudari frame.
 function stationTangent(s){
@@ -2343,27 +2512,35 @@ function snapTarget(e, ll){
   }
   return null;
 }
+function beginStroke(snap, ll){
+  edStroke = {pts:[], startNode:null, endNode:null, startSplit:null};
+  if(snap && snap.node){
+    var n = ED.net.nodes[snap.node];
+    edStroke.startNode = snap.node;
+    edStroke.pts = [[n.lat, n.lng]];
+    showToast(nodeLabel(snap.node) + 'から線路を引きます');
+  } else if(snap && snap.edge){
+    // Snapping to a track means snapping to that one single track —
+    // on a double-track stretch the tap lands on whichever of the two
+    // tracks is nearer, never on the centre between them.
+    var nid = splitEdgeAtPoint(snap.edge, snap.pt);
+    if(nid){
+      edStroke.startNode = nid; edStroke.startSplit = nid;
+      edStroke.pts = [snap.pt];
+      showToast(laneSideLabel(ED.net.edges[snap.edge]) + 'から分岐して引きます');
+    } else edStroke.pts = [ll];
+  } else {
+    edStroke.pts = [ll];
+    showToast('新しい分岐点から線路を引きます');
+  }
+  return edStroke;
+}
 function drawClick(e, ll){
   if(edPattern==='xover'){ xoverClick(e, ll); return; }
+  if(performance.now() - edJustDraggedAt < 350) return;   // the click that ends a drag-draw
   var snap = snapTarget(e, ll);
   if(!edStroke){
-    edStroke = {pts:[], startNode:null, endNode:null, startSplit:null};
-    if(snap && snap.node){
-      var n = ED.net.nodes[snap.node];
-      edStroke.startNode = snap.node;
-      edStroke.pts = [[n.lat, n.lng]];
-      showToast(nodeLabel(snap.node) + 'から線路を引きます');
-    } else if(snap && snap.edge){
-      var nid = splitEdgeAtPoint(snap.edge, snap.pt);
-      if(nid){
-        edStroke.startNode = nid; edStroke.startSplit = nid;
-        edStroke.pts = [snap.pt];
-        showToast('線路の途中から分岐して引きます');
-      } else edStroke.pts = [ll];
-    } else {
-      edStroke.pts = [ll];
-      showToast('新しい分岐点から線路を引きます');
-    }
+    beginStroke(snap, ll);
   } else {
     if(snap && snap.node){
       if(snap.node===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
@@ -2390,13 +2567,28 @@ function finishStroke(){
   var na = ED.net.nodes[a];
   ep[0] = [na.lat, na.lng];
   var b = edStroke.endNode;
-  if(b){ var nb = ED.net.nodes[b]; ep.push([nb.lat, nb.lng]); }
+  if(b){ var nb = ED.net.nodes[b]; if(havM(ep[ep.length-1], [nb.lat, nb.lng])>0.05) ep.push([nb.lat, nb.lng]); else ep[ep.length-1] = [nb.lat, nb.lng]; }
   else b = addJunction(ep[ep.length-1]);
   if(a===b){ showToast('始点と終点が同じため、線路にできませんでした'); cancelStroke(); return; }
-  addNetEdge(a, b, ep, edPattern==='single');
+  if(edPattern==='double'){
+    // A double track is two single tracks: lay each side as its own
+    // edge with its own geometry, fanning into the end nodes.
+    [RUN_HALF, -RUN_HALF].forEach(function(off){
+      var lp = offsetPolyline(ep, off, 30);
+      lp[0] = [na.lat, na.lng];
+      var nb2 = ED.net.nodes[b];
+      lp[lp.length-1] = [nb2.lat, nb2.lng];
+      addNetEdge(a, b, lp, true, off);
+    });
+    edStroke = null;
+    applyLayout(); refreshEdSource(); updateDrawUI();
+    showToast('複線（単線×2本）の線路を敷きました。続けて次の線路も引けます');
+    return;
+  }
+  addNetEdge(a, b, ep, true);
   edStroke = null;
   applyLayout(); refreshEdSource(); updateDrawUI();
-  showToast((edPattern==='single' ? '単線' : '複線') + 'の線路を敷きました。続けて次の線路も引けます');
+  showToast('単線の線路を敷きました。続けて次の線路も引けます');
 }
 function cancelStroke(){
   // Undo a branch-off split made for this stroke, so cancelling
@@ -2408,6 +2600,8 @@ function cancelStroke(){
   }
   edStroke = null;
   edX = null;
+  edDragDraw = null;
+  edHoverPt = null;
   refreshEdSource(); updateDrawUI();
 }
 function setEdPattern(p){
@@ -2431,43 +2625,100 @@ function updateDrawUI(){
       ? '始点を決めました。同じ複線区間のもう1点をタップすると渡り線ができます（2点は25m以上離してください）。'
       : '複線の線路の上で2点をタップすると、その間に' + (edXoverBoth ? '両渡り' : '片渡り') + '分岐ができます。';
   } else if(edStroke){
-    info.textContent = '頂点 ' + edStroke.pts.length + ' 点を打っています（' + (edPattern==='single' ? '単線' : '複線') + '）。終点で駅・分岐点・既存の線路をタップするか、「線路を確定」を押してください。';
+    info.textContent = '頂点 ' + edStroke.pts.length + ' 点（' + (edPattern==='single' ? '単線' : '複線＝単線×2本') + '）。ドラッグでなぞるか、タップで点を追加。終点で駅・分岐点・線路をタップするか、「線路を確定」を押してください。';
   } else {
-    info.textContent = (edPattern==='single' ? '単線' : '複線') + 'を引きます。地図をタップして頂点を打っていきます。駅・分岐点・既存の線路の近くでは吸着してつながります。';
+    info.textContent = (edPattern==='single' ? '単線' : '複線（単線×2本）') + 'を引きます。ドラッグでなぞるとカーブを描けます（離すと確定）。タップで点を打つ引き方もできます。駅・分岐点・線路の近くでは、その線路1本に吸着してつながります。';
   }
 }
 // ---------- Crossovers (渡り線) ----------
-// With the 渡り線 pattern, two taps on the same double-track edge lay
-// a crossover between its two running lines: the host edge is split
-// at both points and one (片渡り) or two crossing (両渡り) diagonal
-// edges are added between the new junctions. A diagonal is an
-// ordinary single edge whose geometry runs from one running line to
-// the other; its ends sit off the junction nodes by the stored xA/xB
-// vectors, so dragging a junction keeps the diagonal attached.
+// With the 渡り線 pattern, two taps on a double-track stretch (two
+// single tracks between the same nodes) split both tracks at both
+// points and link them with one (片渡り) or two crossing (両渡り)
+// diagonal edges. Diagonals are ordinary single edges between real
+// junctions on the two tracks, so dragging a junction keeps them
+// attached. (Legacy centre-line double edges keep the older
+// offset-endpoint diagonals.)
 function xoverClick(e, ll){
   var snap = snapTarget(e, ll);
   if(!snap || !snap.edge){ showToast('複線の線路の上をタップしてください'); return; }
   var E = ED.net.edges[snap.edge];
   if(!E) return;
-  if(E.single){ showToast('渡り線は複線の区間にだけ作れます'); return; }
-  if(!edX || edX.e!==snap.edge){
-    edX = {e:snap.edge, along:snap.along, pt:snap.pt};
+  var pars = parallelEdges(snap.edge);
+  if(E.lane==null && E.single){ showToast('渡り線は複線の区間にだけ作れます'); return; }
+  if(E.lane==null && !pars.length && !E.single){ /* legacy double centre edge: still supported below via its two sides */ }
+  else if(E.lane!=null && !pars.length){ showToast('渡り線は複線の区間にだけ作れます（対になる線路がありません）'); return; }
+  var pairKey = E.a + '|' + E.b;
+  if(!edX || edX.pairKey!==pairKey){
+    edX = {e:snap.edge, pairKey:pairKey, along:snap.along, pt:snap.pt};
     refreshEdSource(); updateDrawUI();
-    showToast('渡り線の始点を決めました。同じ区間でもう1点をタップしてください');
+    showToast('渡り線の始点を決めました。同じ複線区間でもう1点をタップしてください');
     return;
   }
   if(Math.abs(snap.along - edX.along) < 25){ showToast('2点は25m以上離してください'); return; }
-  createCrossover(edX, {along:snap.along, pt:snap.pt});
+  createCrossover(edX, {e:snap.edge, along:snap.along, pt:snap.pt});
   edX = null;
   updateDrawUI();
 }
+// Lay a crossover between the two single tracks of a double-track
+// stretch: both tracks are split at both points and diagonal edges
+// link them (one diagonal for 片渡り, two crossing ones for 両渡り).
 function createCrossover(p1, p2){
+  var E1 = ED.net.edges[p1.e];
+  if(!E1){ refreshEdSource(); return; }
+  if(E1.lane==null && !E1.single){
+    createCrossoverLegacy(p1, p2);
+    return;
+  }
+  var pars = parallelEdges(p1.e);
+  if(!pars.length){ refreshEdSource(); showToast('渡り線を作れませんでした'); return; }
+  var e2id = pars[0];
+  var lo = p1.along<=p2.along ? p1 : p2, hi = p1.along<=p2.along ? p2 : p1;
+  refreshNet();
+  var E1r = ED.net.edges[p1.e];
+  var ptLo = rawPathPoint(E1r, lo.along), ptHi = rawPathPoint(E1r, hi.along);
+  var loLL = [ptLo.lat, ptLo.lng], hiLL = [ptHi.lat, ptHi.lng];
+  // Split the far point first so the near point's edge id stays valid.
+  var j1Hi = splitEdgeAtPoint(p1.e, hiLL);
+  var nearLo = null;
+  incidentEdges(j1Hi).forEach(function(eid){
+    if(!ED.net.edges[eid] || ED.net.edges[eid].xover) return;
+    var r = nearestPointOnEdge(eid, loLL);
+    if(r && (!nearLo || r.d<nearLo.d)) nearLo = r;
+  });
+  var j1Lo = nearLo ? splitEdgeAtPoint(nearLo.e, loLL) : null;
+  var qLo = nearestPointOnEdge(e2id, loLL), qHi = nearestPointOnEdge(e2id, hiLL);
+  var j2Hi = qHi ? splitEdgeAtPoint(e2id, qHi.pt) : null;
+  var e2b = (j2Hi && incidentEdges(j2Hi).filter(function(x){ return ED.net.edges[x] && !ED.net.edges[x].xover; })) || [];
+  var qLo2 = null;
+  for(var qi=0; qi<e2b.length; qi++){ var r = nearestPointOnEdge(e2b[qi], loLL); if(r && (!qLo2 || r.d<qLo2.d)) qLo2 = r; }
+  if(!qLo2 && qLo) qLo2 = qLo;
+  var j2Lo = qLo2 ? splitEdgeAtPoint(qLo2.e, qLo2.pt) : null;
+  if(!j1Lo || !j1Hi || !j2Lo || !j2Hi || j1Lo===j1Hi || j2Lo===j2Hi){ applyLayout(); refreshEdSource(); showToast('渡り線を作れませんでした'); return; }
+  refreshNet();
+  function diag(nA, nB){
+    var NA = ED.net.nodes[nA], NB = ED.net.nodes[nB];
+    var pts = [];
+    for(var i=0;i<=4;i++){
+      pts.push([+(NA.lat + (NB.lat-NA.lat)*i/4).toFixed(6), +(NA.lng + (NB.lng-NA.lng)*i/4).toFixed(6)]);
+    }
+    var id = addNetEdge(nA, nB, pts, true);
+    ED.net.edges[id].xover = true;
+  }
+  diag(j1Lo, j2Hi);
+  if(edXoverBoth) diag(j2Lo, j1Hi);
+  applyLayout(); refreshEdSource();
+  showToast(edXoverBoth ? '両渡り分岐を作りました' : '渡り線を作りました');
+}
+// Crossovers on a legacy centre-line double edge (imported layouts):
+// the host edge is split at both points and diagonals run from one
+// running line to the other, as before.
+function createCrossoverLegacy(p1, p2){
   var E = ED.net.edges[p1.e];
   if(!E){ refreshEdSource(); return; }
   var frame = edgeFrame(E);
   var d1 = Math.min(p1.along, p2.along), d2 = Math.max(p1.along, p2.along);
   var pp2 = rawPathPoint(E, d2), pp1 = rawPathPoint(E, d1);
-  var downOff = RUN_HALF*frame, upOff = -RUN_HALF*frame;   // in the host edge's a->b frame
+  var downOff = RUN_HALF*frame, upOff = -RUN_HALF*frame;
   var J2 = splitEdgeAtPoint(p1.e, [pp2.lat, pp2.lng]);
   var near1 = nearestEdgePoint([pp1.lat, pp1.lng]);
   var J1 = near1 ? splitEdgeAtPoint(near1.e, [pp1.lat, pp1.lng]) : null;
@@ -2476,8 +2727,6 @@ function createCrossover(p1, p2){
   var mid = null;
   incidentEdges(J1).forEach(function(eid){ var X = ED.net.edges[eid]; if(X && (X.a===J2 || X.b===J2)) mid = X; });
   if(!mid){ applyLayout(); refreshEdSource(); showToast('渡り線を作れませんでした'); return; }
-  // Splits preserve the host's direction, so the middle edge runs
-  // J1 -> J2 and chainage along it matches d1 -> d2.
   function diagPts(offA, offB){
     var out = [], SEG = 4;
     for(var i=0;i<=SEG;i++){
@@ -2538,6 +2787,18 @@ function edFeatures(){
     }
     edStroke.pts.forEach(function(p){ feats.push({type:'Feature', properties:{kind:'dp'}, geometry:{type:'Point', coordinates:[p[1], p[0]]}}); });
   }
+  if(edStroke && edHoverPt && edTool==='draw' && edPattern!=='xover'){
+    var lp2 = edStroke.pts[edStroke.pts.length-1];
+    if(lp2 && havM(lp2, edHoverPt)>1){
+      var seg = [lp2, edHoverPt];
+      if(edPattern==='double'){
+        feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: offsetPreview(seg, RUN_HALF)}});
+        feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: offsetPreview(seg, -RUN_HALF)}});
+      } else {
+        feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: seg.map(function(p){ return [p[1], p[0]]; })}});
+      }
+    }
+  }
   if(edX) feats.push({type:'Feature', properties:{kind:'dp'}, geometry:{type:'Point', coordinates:[edX.pt[1], edX.pt[0]]}});
   if(edTool==='plat'){
     var nid2 = nodeByStation[edSelStation];
@@ -2597,6 +2858,10 @@ function regEdHandlers(){
   map.on('mousedown', function(e){
     if(!edOpen) return;
     edDownPos = {x:e.point.x, y:e.point.y};
+    if(edTool==='draw' && edPattern!=='xover' && !edDrag){
+      var ll0 = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+      edDragDraw = {pts:[ll0], startSnap: snapTarget(e, ll0), active:false, downPt:{x:e.point.x, y:e.point.y}};
+    }
     var layers = edTool==='plat' ? ['ed-ph','ed-st'] : (edTool==='move' ? ['ed-st','ed-j','ed-vert'] : []);
     if(!layers.length) return;
     var fs = queryEd(e.point, layers);
@@ -2614,8 +2879,32 @@ function regEdHandlers(){
     }
   });
   map.on('mousemove', function(e){
-    if(!edOpen || !edDrag) return;
-    var ll = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+    if(!edOpen) return;
+    var llD = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+    if(edDragDraw && edTool==='draw' && edPattern!=='xover'){
+      if(!edDragDraw.active){
+        if(Math.hypot(e.point.x-edDragDraw.downPt.x, e.point.y-edDragDraw.downPt.y) > 6){
+          edDragDraw.active = true;
+          try{ map.dragPan.disable(); }catch(err){}
+          if(!edStroke) beginStroke(edDragDraw.startSnap, edDragDraw.pts[0]);
+        }
+      }
+      if(edDragDraw.active && edStroke){
+        var lastD = edDragDraw.pts[edDragDraw.pts.length-1];
+        if(havM(lastD, llD) > 9){
+          edDragDraw.pts.push(llD);
+          // The stroke follows the drag, smoothed into a gentle curve.
+          var sm = chaikinSmooth(edDragDraw.pts, 1);
+          var head = edStroke.pts.length ? edStroke.pts[0] : sm[0];
+          edStroke.pts = [head].concat(sm.slice(1));
+          edHoverPt = llD;
+          refreshEdSource(); updateDrawUI();
+        }
+        return;
+      }
+    }
+    if(!edDrag) return;
+    var ll = llD;
     if(edDrag.kind==='v'){
       var E = ED.net.edges[edDrag.e];
       if(E) E.pts[edDrag.idx] = ll;
@@ -2635,7 +2924,28 @@ function regEdHandlers(){
     }
     refreshEdSource();
   });
-  map.on('mouseup', function(){
+  map.on('mouseup', function(e){
+    if(edDragDraw){
+      var dd = edDragDraw;
+      edDragDraw = null;
+      try{ map.dragPan.enable(); }catch(err){}
+      if(dd.active && edStroke){
+        var llU = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+        var snapU = snapTarget(e, llU);
+        if(snapU && snapU.node){
+          if(snapU.node!==edStroke.startNode){ edStroke.endNode = snapU.node; finishStroke(); }
+          else { cancelStroke(); showToast('始点には戻れません。別の終点を選んでください'); }
+        } else if(snapU && snapU.edge){
+          var nidU = splitEdgeAtPoint(snapU.edge, snapU.pt);
+          if(nidU && nidU!==edStroke.startNode){ edStroke.endNode = nidU; finishStroke(); }
+          else { cancelStroke(); showToast('始点には戻れません。別の終点を選んでください'); }
+        } else finishStroke();
+        edJustDraggedAt = performance.now();
+        edHoverPt = null;
+        refreshEdSource(); updateDrawUI();
+        return;
+      }
+    }
     if(edDrag){
       var wasPh = edDrag.kind==='ph';
       edDrag = null;
@@ -2676,6 +2986,11 @@ function regEdHandlers(){
   map.on('mousemove', function(e){
     if(!edOpen || edTool!=='draw' || edDrag){ setHoverSnap(null); return; }
     var ll = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+    if(!edDragDraw){
+      var moved = !edHoverPt || havM(edHoverPt, ll) > 3;
+      edHoverPt = ll;
+      if(moved && edStroke) refreshEdSource();
+    }
     var snap = snapTarget(e, ll);
     if(!snap) setHoverSnap(null);
     else if(snap.node){ var N = ED.net.nodes[snap.node]; setHoverSnap(N ? [N.lng, N.lat] : null); }
@@ -2716,8 +3031,8 @@ function delClick(e){
 // ---------- Editor panel ----------
 var ED_HINTS = {
   move: '丸い頂点をドラッグすると線路の形を変えられます。大きな丸は駅（ドラッグで駅ごと移動）、オレンジの丸は分岐点です。駅の丸をタップすると下の設定がその駅に切り替わり、線路をタップすると区間の設定が出ます。変更はその場で列車の走行に反映されます。',
-  draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線は、地図をタップして頂点を打っていくシティーズスカイライン式で、駅・分岐点・既存の線路の近くでタップするとそこへ吸着してつながります（線路の途中から分岐もできます）。終点で接続先をタップするか、「線路を確定」を押すと線路になります（ダブルクリックでも確定）。渡り線は、複線の線路の上で2点をタップすると、その間に片渡り／両渡りの分岐を作ります。',
-  place: '下の「駅の設定」で選んだ駅を、タップした線路の上に配置します。線路はその位置で分かれて駅が組み込まれ、列車はその駅を通る進路を取ります。配置済みの駅を選んで別の線路をタップすると引っ越します。',
+  draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線はシティーズスカイライン式で、ドラッグでなぞるとプレビューを見ながらカーブを描けて、離すと線路になります。タップで頂点を打っていく引き方もできます。駅・分岐点・既存の線路の近くでは吸着してつながります。複線に吸着するときは、中心ではなく二本のうち近い方の一本に吸着します（複線は単線を二本並べたものとして扱います）。終点で接続先をタップするか、「線路を確定」でも確定できます（ダブルクリックでも確定）。渡り線は、複線の線路の上で2点をタップすると、その間に片渡り／両渡りの分岐を作ります。',
+  place: '下の「駅の設定」のリストで駅名と「配置する番線」を選んでから、線路の上をタップすると、その駅・その番線の点がタップした線路（複線ならタップした側の一本）の上に置かれます。線路はその位置で分かれて駅が組み込まれ、もう一方の線路にも同じ位置に分岐点ができて駅とつながるので、上下どちらの列車もその駅を通る進路を取ります。配置済みの駅を選んで別の線路をタップすると引っ越します。',
   plat: '駅を選ぶと、その駅の番線のハンドル（青い丸）が地図に出ます。ハンドルを線路の横方向へドラッグすると、その番線の位置が変わります。名前・数値での設定と番線の追加・削除は下の「駅の設定」からもできます。',
   add: '線路の近くをタップすると、その位置に頂点を追加します。頂点を増やすとカーブを細かく描けます。',
   del: '頂点をタップすると削除します。分岐点をタップすると、分岐点を取り除いて線路をつなぎ直します。線路をタップすると、その区間を削除します（列車が通れなくなることがあります）。'
@@ -2760,7 +3075,13 @@ function renderStationBody(){
   var tracks = effTracks(s), mains = effMains(s);
   var placed = nodeByStation[s]!=null;
   var h = '';
-  h += '<p class="ed-note">' + escHtml(TRAINDATA.stations[s]) + '（' + line + '）　' + (placed ? '配置済み：地図の大きな丸をドラッグすると駅ごと動きます。' : '未配置：「駅を置く」ツールで線路の上をタップすると配置できます。') + '</p>';
+  if(edPlaceTkFor!==s){ var mn0 = effMains(s); edPlaceTk = mn0[0]!=null ? mn0[0] : 0; edPlaceTkFor = s; }
+  var pl = ED.place ? ED.place[s] : null;
+  h += '<p class="ed-note">' + escHtml(TRAINDATA.stations[s]) + '（' + line + '）　' + (placed ? '配置済み：地図の大きな丸をドラッグすると駅ごと動きます。' : '未配置：下で番線を選んでから「駅を置く」ツールで線路の上をタップすると、この駅の点が置かれます。') + '</p>';
+  if(placed && pl) h += '<p class="ed-note">配置した点：' + (pl.tk!=null ? escHtml(trackName(s, pl.tk)) + ' の点として、' : '') + escHtml(pl.side || '線路') + ' の上にあります。</p>';
+  var tkOpts = tracks.map(function(t2){ return '<option value="' + t2.tk + '"' + (t2.tk===edPlaceTk ? ' selected' : '') + '>' + escHtml(t2.name) + '</option>'; }).join('');
+  h += '<div class="ed-row"><span class="ed-lab">配置する番線</span><select id="edPlaceTkSel" class="ed-select-sm" aria-label="配置する番線">' + tkOpts + '</select>'
+    + '<button class="btn btn-sm" id="edPlaceBtn" type="button">この番線の点を線路に置く</button></div>';
   if(placed) h += '<div class="ed-row"><button class="legend-btn" id="edUnplace" type="button">駅を外す（未配置にする）</button></div>';
   h += '<div class="ed-row"><span class="ed-lab">高さ</span>'
     + '<select id="edElevSel" class="ed-select-sm" aria-label="高さの種別">'
@@ -2795,6 +3116,12 @@ function renderEdgeBody(){
   if(E.xover){
     body.innerHTML = '<p class="ed-note">' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + ' の渡り線です（複線の上下の線路をつなぐ分岐）。</p>'
       + '<div class="ed-row"><button class="legend-btn" id="edEdgeDel" type="button">この渡り線を削除</button></div>';
+    return;
+  }
+  if(E.lane!=null){
+    body.innerHTML = '<p class="ed-note">' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + '（長さ 約 ' + Math.round(E.total || 0) + 'm）</p>'
+      + '<p class="ed-note">この線路は複線のうちの1本（' + laneSideLabel(E) + '）です。複線は単線を2本並べたものとして扱うので、削除や接続はこの1本だけに効きます。もう1本と合わせて消すと単線になります。</p>'
+      + '<div class="ed-row"><button class="legend-btn" id="edEdgeDel" type="button">この線路（1本）を削除</button></div>';
     return;
   }
   body.innerHTML = '<p class="ed-note">' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + '（長さ 約 ' + Math.round(E.total || 0) + 'm）</p>'
@@ -2836,6 +3163,8 @@ function edBodyChange(e){
     if(isNaN(v2)) { renderStationBody(); return; }
     ED.elev[s] = v2;
     applyLayout(); renderStationBody();
+  } else if(t.id==='edPlaceTkSel'){
+    edPlaceTk = +t.value; edPlaceTkFor = s;
   } else if(t.classList.contains('ed-main')){
     var cfg2 = stationCfg(s);
     if(t.getAttribute('data-which')==='k') cfg2.mainK = +t.value; else cfg2.mainN = +t.value;
@@ -2844,7 +3173,11 @@ function edBodyChange(e){
 }
 function edBodyClick(e){
   var t = e.target, s = edSelStation;
-  if(t.id==='edUnplace'){
+  if(t.id==='edPlaceBtn'){
+    edPlaceTkFor = s;
+    setEdTool('place');
+    showToast(TRAINDATA.stations[s] + '（' + trackName(s, edPlaceTk) + '）の点を置きます。線路の上をタップしてください');
+  } else if(t.id==='edUnplace'){
     removeStationNode(s);
     applyLayout(); refreshEdSource(); renderStationBody(); renderNetStatus();
     showToast(TRAINDATA.stations[s] + ' を未配置にしました（線路は残ります）');
@@ -2984,6 +3317,7 @@ document.addEventListener('DOMContentLoaded', function(){
     edClearArm = false;
     btn.textContent = '配線を一から引き直す';
     ED.net = {nodes:{}, edges:{}, nextN:0, nextE:0};
+    ED.place = {};
     NET = ED.net;
     edSelEdge = null; edStroke = null; edX = null;
     applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody(); renderNetStatus();
