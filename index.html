@@ -228,12 +228,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 
 /* Train markers: coupled cars, head at the right, rotated to travel direction */
 .tmark{position:relative;width:0;height:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
-.trot{position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none}
-.tcars{position:absolute;top:-5px;left:0;display:flex;gap:1px;transform:translateX(-50%);filter:drop-shadow(0 0 1.5px #fff) drop-shadow(0 1px 2px rgba(0,0,0,.45))}
-.tcars i{display:block;width:9px;height:7px;border-radius:1.5px;background:var(--tc,#666);border:1px solid rgba(0,0,0,.4)}
-.tcars i:first-child{border-radius:2.5px 1.5px 1.5px 2.5px}
-.tcars i:last-child{border-radius:1.5px 2.5px 2.5px 1.5px}
-.tmark.sel .tcars i{outline:2px solid var(--accent);outline-offset:0.5px}
+.tmark.sel .tlabel{outline:2px solid var(--accent);outline-offset:0.5px}
 .tlabel{position:absolute;left:0;top:9px;transform:translateX(-50%);font-size:9.5px;font-weight:800;line-height:1;padding:2.5px 4px;border-radius:999px;background:var(--panel);color:var(--text);border:1px solid var(--border);white-space:nowrap;pointer-events:none;font-variant-numeric:tabular-nums}
 .tmark.nolabel .tlabel{display:none}
 .tmark .thit{position:absolute;left:-19px;top:-19px;width:38px;height:38px;border-radius:50%;border:0;background:transparent;padding:0;cursor:pointer}
@@ -980,11 +975,20 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
 <script>
 // ================= Train layer (prototype) =================
 // Trains from 2.oud2 (same parse + operation linking as Fukuchika Navi,
-// computed at build time). Subway section (station index <= 19) runs on the
-// file's own times. Chikuhi section (index >= 20) has departure times only,
-// so each stop is treated as: arrive at departure-15s, leave at departure+15s.
+// computed at build time). Trains run along the real track geometry
+// (TRACKPATH: OSM railway polylines), not station-to-station straight lines.
+// The file only carries minute times; where a stop has a single time (no
+// separate arrival/departure) — most subway stops and all Chikuhi stops —
+// it is treated as a second-level stop: arrive 15s before the listed time,
+// leave 15s after it. Stops whose file times already differ keep them.
+// Cars are drawn as geographic polygons (GeoJSON), one car = 20 m at any
+// zoom, and become 3D extrusions when the map is in 3D mode.
 var GEO_ST = {"貝塚":[33.6351339,130.4250583],"箱崎九大前":[33.6214621,130.4205338],"箱崎宮前":[33.6151878,130.4198606],"馬出九大病院前":[33.6099223,130.4198612],"千代県庁口":[33.6022343,130.4140797],"呉服町":[33.5979652,130.4097225],"中洲川端":[33.5948699,130.4062094],"福岡空港":[33.5973227,130.448182],"東比恵":[33.5898296,130.4312915],"博多":[33.5900413,130.4199026],"祇園":[33.5943367,130.4143171],"天神":[33.5903,130.402],"赤坂":[33.5902,130.3909],"大濠公園":[33.590105,130.3787604],"唐人町":[33.5902206,130.370243],"西新":[33.5837344,130.3594592],"藤崎":[33.5813608,130.3483351],"室見":[33.5806373,130.3400153],"姪浜":[33.5840695,130.3253471],"下山門":[33.5818916,130.3080639],"今宿":[33.5793544,130.2736272],"九大学研都市":[33.5781634,130.2598996],"周船寺":[33.5707876,130.24627],"波多江":[33.5641556,130.2268978],"糸島高校前":[33.5607018,130.2133204],"筑前前原":[33.5571401,130.1992925],"美咲が丘":[33.5499248,130.1855539],"加布里":[33.5433486,130.1763314],"一貴山":[33.5343647,130.1682121],"筑前深江":[33.5150331,130.1394483],"大入":[33.5088943,130.1060468],"福吉":[33.498,130.0799],"鹿家":[33.4843844,130.0474654],"浜崎":[33.4467721,130.0364636],"虹ノ松原":[33.4410618,130.0162027],"東唐津":[33.4394053,129.9968487],"和多田":[33.4369348,129.9807718],"唐津":[33.4462729,129.9677507],"西唐津":[33.4616571,129.9576107]};
 var STC = TRAINDATA.stations.map(function(n){ return GEO_ST[n]; });
+// Real track geometry (OpenStreetMap railway ways, extracted at build time):
+// polylines the trains actually run on, plus each station's vertex index.
+var TRACKPATH={"main":{"pts":[[33.59732,130.44818],[33.59826,130.44475],[33.59851,130.44345],[33.59866,130.44224],[33.5986,130.44066],[33.59848,130.43931],[33.59826,130.43821],[33.59798,130.43738],[33.59749,130.43646],[33.59673,130.4355],[33.59575,130.43468],[33.59381,130.43352],[33.59099,130.432],[33.58983,130.43129],[33.58875,130.43056],[33.58851,130.43023],[33.58826,130.42976],[33.58807,130.42916],[33.58799,130.42819],[33.58802,130.42787],[33.58831,130.42713],[33.58963,130.42542],[33.58984,130.42489],[33.58993,130.42413],[33.5901,130.41998],[33.59004,130.4199],[33.5901,130.41998],[33.59057,130.41902],[33.59085,130.41864],[33.59195,130.41739],[33.59434,130.41432],[33.59629,130.4117],[33.59649,130.4113],[33.59671,130.41045],[33.59673,130.41001],[33.59667,130.40958],[33.59637,130.40859],[33.59603,130.40787],[33.59574,130.40743],[33.59473,130.40644],[33.59487,130.40621],[33.59473,130.40644],[33.59314,130.4048],[33.59264,130.40411],[33.59229,130.40349],[33.59177,130.40117],[33.5903,130.402],[33.59177,130.40117],[33.59134,130.39928],[33.59086,130.39655],[33.59058,130.39573],[33.59033,130.39542],[33.5902,130.39514],[33.58928,130.39123],[33.5902,130.3909],[33.58928,130.39123],[33.58877,130.38862],[33.58851,130.38641],[33.58911,130.38246],[33.58932,130.38159],[33.58997,130.37948],[33.59011,130.37876],[33.59022,130.37816],[33.59033,130.37682],[33.59048,130.37363],[33.59031,130.3709],[33.59022,130.37024],[33.59003,130.36969],[33.58967,130.36897],[33.58788,130.36592],[33.58559,130.36251],[33.58373,130.35946],[33.5834,130.35858],[33.58305,130.35736],[33.58191,130.35059],[33.58147,130.34903],[33.58136,130.34834],[33.581,130.34516],[33.58083,130.34314],[33.58077,130.34132],[33.58089,130.34003],[33.58064,130.34002],[33.58089,130.34003],[33.58117,130.33908],[33.58186,130.33789],[33.58223,130.33711],[33.58281,130.33543],[33.58299,130.33456],[33.58333,130.33168],[33.58361,130.3271],[33.58381,130.32546],[33.58407,130.32535],[33.58381,130.32546],[33.58387,130.32329],[33.58423,130.31686],[33.58431,130.31252],[33.58414,130.31146],[33.58374,130.31041],[33.58342,130.30994],[33.58189,130.30806],[33.57883,130.30443],[33.57845,130.30378],[33.57822,130.30325],[33.57799,130.30244],[33.57792,130.30181],[33.57793,130.30115],[33.57809,130.30018],[33.57936,130.29547],[33.57959,130.29329],[33.57975,130.2928],[33.5809,130.29002],[33.58113,130.28932],[33.58133,130.28786],[33.5813,130.28728],[33.58118,130.28662],[33.58014,130.28303],[33.57983,130.28146],[33.57953,130.27827],[33.57927,130.27316],[33.57935,130.27363],[33.57927,130.27316],[33.57906,130.2708],[33.5787,130.26494],[33.57818,130.26048],[33.57816,130.2599],[33.57813,130.26001],[33.57793,130.25783],[33.57773,130.25664],[33.57748,130.2558],[33.57693,130.25454],[33.57558,130.2522],[33.57505,130.25148],[33.57457,130.25102],[33.57297,130.25008],[33.57253,130.24971],[33.57217,130.24931],[33.57167,130.24845],[33.57088,130.24634],[33.57079,130.24627],[33.57088,130.24634],[33.57016,130.24472],[33.56726,130.23741],[33.56525,130.23254],[33.56434,130.22864],[33.56402,130.22683],[33.56416,130.2269],[33.56402,130.22683],[33.56345,130.2248],[33.56132,130.21557],[33.5607,130.21332],[33.55782,130.20459],[33.55756,130.2033],[33.5573,130.20119],[33.5572,130.19938],[33.55716,130.19918],[33.55714,130.19929],[33.55712,130.19881],[33.55682,130.19723],[33.55643,130.19418],[33.55605,130.19303],[33.55578,130.19248],[33.55506,130.19148],[33.55361,130.19027],[33.55275,130.18933],[33.54989,130.1854],[33.54992,130.18555],[33.54989,130.1854],[33.54882,130.18386],[33.54623,130.17886],[33.54591,130.17838],[33.54547,130.17793],[33.54453,130.17715],[33.54335,130.17633],[33.53627,130.17114],[33.53576,130.17067],[33.5352,130.16992],[33.5343,130.16827],[33.53436,130.16821],[33.5343,130.16827],[33.53343,130.16671],[33.52722,130.15562],[33.52625,130.15374],[33.52375,130.14923],[33.52285,130.14802],[33.52146,130.14641],[33.5176,130.14229],[33.51592,130.14037],[33.51503,130.13945],[33.51388,130.13826],[33.51352,130.13779],[33.51307,130.13691],[33.51286,130.13615],[33.51278,130.13558],[33.51262,130.13162],[33.51245,130.13078],[33.51223,130.13023],[33.51195,130.12982],[33.5116,130.12942],[33.51052,130.12845],[33.51009,130.12789],[33.50981,130.12738],[33.50953,130.1266],[33.50914,130.1247],[33.50846,130.12293],[33.50829,130.12152],[33.50816,130.12106],[33.5078,130.12024],[33.50764,130.11962],[33.50757,130.11883],[33.50762,130.11777],[33.50758,130.1168],[33.50725,130.1154],[33.50717,130.11449],[33.50726,130.11383],[33.50746,130.11325],[33.5079,130.11244],[33.50867,130.11149],[33.50888,130.11102],[33.50907,130.11031],[33.50912,130.10953],[33.50884,130.10791],[33.50882,130.1074],[33.50889,130.10605],[33.50905,130.10256],[33.50898,130.10167],[33.50888,130.10111],[33.5085,130.1],[33.50577,130.09485],[33.50551,130.09431],[33.50499,130.09292],[33.50386,130.08915],[33.50257,130.08371],[33.50147,130.07937],[33.498,130.0799],[33.50147,130.07937],[33.50111,130.0777],[33.50105,130.07704],[33.50108,130.07645],[33.50125,130.0755],[33.50191,130.07362],[33.50209,130.07239],[33.50208,130.07191],[33.50182,130.07005],[33.50146,130.06888],[33.49999,130.06637],[33.49974,130.06601],[33.49888,130.06507],[33.49816,130.06363],[33.49748,130.06259],[33.49729,130.06211],[33.49681,130.05979],[33.49628,130.05861],[33.49585,130.05715],[33.49554,130.05546],[33.49511,130.0541],[33.49477,130.05325],[33.49437,130.05266],[33.49408,130.05238],[33.49287,130.05173],[33.48966,130.05041],[33.4889,130.05029],[33.4874,130.05038],[33.48666,130.05017],[33.48585,130.04959],[33.48411,130.04726],[33.48438,130.04747],[33.48411,130.04726],[33.48215,130.04481],[33.4816,130.04436],[33.48102,130.0441],[33.48015,130.04384],[33.47862,130.04283],[33.47791,130.04261],[33.47736,130.04259],[33.4758,130.04281],[33.47531,130.04282],[33.47469,130.04275],[33.47429,130.04263],[33.47363,130.04229],[33.47256,130.04149],[33.47219,130.04129],[33.47097,130.04104],[33.47056,130.04089],[33.47012,130.04062],[33.46761,130.03833],[33.46705,130.03794],[33.46604,130.03744],[33.46489,130.03718],[33.46361,130.03715],[33.46256,130.0374],[33.4616,130.03804],[33.45979,130.03954],[33.4587,130.04026],[33.45775,130.04128],[33.45695,130.04192],[33.45152,130.04446],[33.45069,130.04463],[33.45015,130.04458],[33.44967,130.04441],[33.44905,130.04401],[33.44872,130.04367],[33.44839,130.04321],[33.44821,130.04283],[33.44791,130.04181],[33.44674,130.03653],[33.44677,130.03646],[33.44674,130.03653],[33.44662,130.0361],[33.44607,130.03507],[33.44551,130.03419],[33.44433,130.0329],[33.44338,130.03174],[33.44319,130.03136],[33.44291,130.03056],[33.44275,130.02979],[33.44147,130.01962],[33.44117,130.0177],[33.44104,130.01647],[33.44106,130.0162],[33.44104,130.01647],[33.44083,130.01437],[33.44061,130.01319],[33.43978,130.01023],[33.43912,130.00526],[33.43913,130.0044],[33.43925,130.00361],[33.4398,130.00171],[33.43999,130.00042],[33.43987,129.99906],[33.43935,129.99682],[33.43941,129.99685],[33.43608,129.9887],[33.43588,129.98815],[33.4357,129.98727],[33.43568,129.98627],[33.43577,129.98569],[33.43705,129.98065],[33.43693,129.98077],[33.43705,129.98065],[33.43762,129.97778],[33.43783,129.9772],[33.4382,129.97652],[33.43884,129.97578],[33.4394,129.97538],[33.44336,129.97348],[33.44436,129.97265],[33.44487,129.97194],[33.44524,129.97115],[33.44627,129.96775],[33.44729,129.96393],[33.44775,129.96246],[33.44815,129.96173],[33.44838,129.96144],[33.44875,129.96105],[33.44939,129.96056],[33.44989,129.96033],[33.45057,129.96014],[33.45252,129.95976],[33.45362,129.95976],[33.45633,129.96005],[33.45766,129.9599],[33.45845,129.95957],[33.45988,129.95865],[33.46156,129.95774],[33.46166,129.95761]],"st":{"7":0,"8":2117,"9":3339,"10":4056,"11":4986,"12":5802,"13":7057,"14":8351,"15":9144,"16":10379,"17":11446,"18":12248,"19":13717,"20":15455,"21":18993,"22":20272,"23":21870,"24":23871,"25":25192,"26":26580,"27":28180,"28":29327,"29":30605,"30":34062,"31":37495,"32":40536,"33":44995,"34":50161,"35":52226,"36":54127,"37":55763,"38":57475,"39":59674},"stI":{"7":0,"8":13,"9":25,"10":30,"11":40,"12":46,"13":54,"14":61,"15":66,"16":71,"17":76,"18":81,"19":91,"20":99,"21":119,"22":124,"23":138,"24":145,"25":149,"26":155,"27":165,"28":172,"29":177,"30":187,"31":222,"32":233,"33":265,"34":305,"35":318,"36":330,"37":337,"38":348,"39":364}},"hako":{"pts":[[33.63513,130.42506],[33.63273,130.42554],[33.63178,130.42545],[33.63078,130.42527],[33.62943,130.42487],[33.62656,130.42378],[33.62541,130.42318],[33.62151,130.4207],[33.62146,130.42053],[33.62151,130.4207],[33.61862,130.4189],[33.6183,130.41877],[33.61765,130.41872],[33.61735,130.41877],[33.61519,130.41986],[33.61398,130.42064],[33.61305,130.42114],[33.61269,130.42129],[33.6123,130.42134],[33.61182,130.42118],[33.60992,130.41986],[33.60521,130.41627],[33.60402,130.41575],[33.60223,130.41408],[33.59797,130.40972],[33.59472,130.40645],[33.59487,130.40621]],"st":{"0":0,"1":1625,"2":2408,"3":3058,"4":4072,"5":4695,"6":5193},"stI":{"0":0,"1":8,"2":14,"3":20,"4":23,"5":24,"6":26}}};
+
 var JR_FROM = 20; // station index >= 20 -> Chikuhi (JR) section
 var MAJOR_ST = ['福岡空港','博多','天神','中洲川端','西新','姪浜','筑前前原','唐津','西唐津','貝塚'];
 
@@ -1025,55 +1029,136 @@ function carsNote(tr){
   if(tr.t===4) return 'JR車（快速）';
   return '回送';
 }
-// Effective stop times used for movement (see header comment).
+// Effective stop times used for movement (see header comment): a stop
+// whose file entry has a single time (a === d) becomes a second-level
+// stop, arriving 15s before and leaving 15s after the listed time — the
+// same rule on the subway and the Chikuhi line. The terminus keeps the
+// listed time as its arrival.
 function effPts(tr){
   if(tr._pts) return tr._pts;
   var n = tr.stops.length;
   var pts = tr.stops.map(function(st, i){
     var s=st[0], a=st[1], d=st[2], ps=st[3], tk=st[4];
-    if(s>=JR_FROM && !ps){
-      if(i===n-1) return {s:s, a:a, d:a, ps:ps, tk:tk, ra:a, rd:d};
-      return {s:s, a:d-15, d:d+15, ps:ps, tk:tk, ra:a, rd:d};
+    if(!ps && a!=null && d!=null && a===d && i!==n-1){
+      return {s:s, a:a-15, d:d+15, ps:ps, tk:tk, ra:a, rd:d};
     }
     return {s:s, a:a, d:d, ps:ps, tk:tk, ra:a, rd:d};
   });
   tr._pts = pts;
   return pts;
 }
-function bearingDeg(A, B){ // screen-space angle for CSS rotation (head = +x)
-  var dx = (B[1]-A[1]) * Math.cos(A[0]*Math.PI/180), dy = -(B[0]-A[0]);
-  return Math.atan2(dy, dx) * 180/Math.PI;
+// ---------- Movement along the real track geometry ----------
+// Each train gets a virtual path: the track polylines between its stops,
+// concatenated in travel order, with cumulative distances. Positions are
+// distances along that path, so trains follow every curve, and each car
+// sits on the path at its own distance (cars articulate on curves).
+var CAR_LEN = 20;        // one car is exactly 20 m, at any zoom
+var CAR_GAP = 0.4;       // coupling gap between cars (m)
+var CAR_PITCH = CAR_LEN + CAR_GAP;
+var CAR_HALF_W = 1.5;    // car body half width (m)
+var CAR_H = 3.8;         // car body height in 3D mode (m)
+function havM(a, b){
+  var R=6371000, dLa=(b[0]-a[0])*Math.PI/180, dLo=(b[1]-a[1])*Math.PI/180;
+  var s=Math.sin(dLa/2)*Math.sin(dLa/2)+Math.cos(a[0]*Math.PI/180)*Math.cos(b[0]*Math.PI/180)*Math.sin(dLo/2)*Math.sin(dLo/2);
+  return 2*R*Math.asin(Math.sqrt(s));
 }
-function segBearing(tr, i, P){ // bearing of segment i -> i+1 (skipping zero-length)
-  for(var k=i;k<P.length-1;k++){ var A=STC[P[k].s], B=STC[P[k+1].s]; if(A[0]!==B[0]||A[1]!==B[1]) return bearingDeg(A,B); }
-  for(var k2=i-1;k2>=0;k2--){ var A2=STC[P[k2].s], B2=STC[P[k2+1].s]; if(A2[0]!==B2[0]||A2[1]!==B2[1]) return bearingDeg(A2,B2); }
-  return 0;
+function prepPath(P){
+  var cum=[0];
+  for(var i=1;i<P.pts.length;i++) cum.push(cum[i-1]+havM(P.pts[i-1], P.pts[i]));
+  P.cum=cum; P.total=cum[cum.length-1];
 }
-// Position of a train at service time T (seconds). Null when not running.
-function trainPos(tr, T){
+prepPath(TRACKPATH.main); prepPath(TRACKPATH.hako);
+function slicePath(P, kA, kB){
+  var iA=P.stI[kA], iB=P.stI[kB];
+  if(iA==null || iB==null) return [];
+  if(iA<=iB) return P.pts.slice(iA, iB+1);
+  var r=P.pts.slice(iB, iA+1); r.reverse(); return r;
+}
+// Station index -> {path, key}. 中洲川端 exists twice (6 on the Hakozaki
+// side, 11 on the Airport side); which one a leg means depends on the
+// station at the other end of the leg.
+function nodeNorm(idx, other){
+  if(idx===6 && other>=7) return {P:TRACKPATH.main, k:11};
+  if(idx===11 && other<=5) return {P:TRACKPATH.hako, k:6};
+  if(idx<=6) return {P:TRACKPATH.hako, k:idx};
+  return {P:TRACKPATH.main, k:idx};
+}
+function legPts(sA, sB){
+  var na=nodeNorm(sA, sB), nb=nodeNorm(sB, sA);
+  if(na.P===nb.P) return slicePath(na.P, na.k, nb.k);
+  var jA = na.P===TRACKPATH.hako ? 6 : 11;
+  var jB = nb.P===TRACKPATH.hako ? 6 : 11;
+  return slicePath(na.P, na.k, jA).concat(slicePath(nb.P, jB, nb.k).slice(1));
+}
+function vpath(tr){
+  if(tr._vp) return tr._vp;
+  var P = effPts(tr), pts = [], jointIdx = [0];
+  for(var i=0;i+1<P.length;i++){
+    var leg = legPts(P[i].s, P[i+1].s);
+    if(leg.length<2) leg = [STC[P[i].s], STC[P[i+1].s]]; // fallback: straight
+    if(i===0) pts = leg.slice(); else pts = pts.concat(leg.slice(1));
+    jointIdx.push(pts.length-1);
+  }
+  if(P.length===1){ pts = [STC[P[0].s], STC[P[0].s]]; jointIdx = [0, 0]; }
+  var cum=[0];
+  for(var j=1;j<pts.length;j++) cum.push(cum[j-1]+havM(pts[j-1], pts[j]));
+  var stopDist = jointIdx.map(function(ix){ return cum[ix]; });
+  tr._vp = {pts:pts, cum:cum, total:cum[cum.length-1], stopDist:stopDist};
+  return tr._vp;
+}
+// Point + unit tangent (east/north metres) at distance D along a vpath.
+function pathPoint(vp, D){
+  var pts=vp.pts, cum=vp.cum, total=vp.total;
+  if(pts.length<2 || total<=0){ var p0=pts[0]||[33.59,130.4]; return {lat:p0[0], lng:p0[1], tx:1, ty:0}; }
+  if(D<0) D=0; if(D>total) D=total;
+  var lo=0, hi=cum.length-1;
+  while(lo<hi){ var mid=(lo+hi)>>1; if(cum[mid]<D) lo=mid+1; else hi=mid; }
+  var j=Math.max(1, lo);
+  var segLen=(cum[j]-cum[j-1])||1, f=(D-cum[j-1])/segLen;
+  if(f<0) f=0; if(f>1) f=1;
+  var A=pts[j-1], B=pts[j];
+  var lat=A[0]+(B[0]-A[0])*f, lng=A[1]+(B[1]-A[1])*f;
+  var kx=111320*Math.cos(lat*Math.PI/180), ky=111320;
+  var tx=(B[1]-A[1])*kx, ty=(B[0]-A[0])*ky, tl=Math.sqrt(tx*tx+ty*ty)||1;
+  return {lat:lat, lng:lng, tx:tx/tl, ty:ty/tl};
+}
+// Ease within a run between two stops: a train accelerates away from a
+// stop it halts at and brakes into the next one, instead of jumping
+// between constant speeds at every station boundary.
+function easeLeg(f, haltStart, haltEnd){
+  if(f<=0) return 0; if(f>=1) return 1;
+  if(haltStart && haltEnd) return f*f*(3-2*f);
+  if(haltStart) return f*f;
+  if(haltEnd) return 1-(1-f)*(1-f);
+  return f;
+}
+// State of a train at service time T (seconds): its centre distance C
+// along its virtual path. Null when not running.
+function trainState(tr, T){
   var P = effPts(tr), n = P.length;
   if(T < P[0].a || T > P[n-1].a) return null;
+  var vp = vpath(tr);
+  var len = carsFor(tr)*CAR_PITCH - CAR_GAP;
   for(var i=0;i<n;i++){
     var p = P[i];
     if(T>=p.a && T<=p.d){
-      var c = STC[p.s];
-      return {lat:c[0], lng:c[1], brg:segBearing(tr,i,P), at:i, seg:-1, frac:0};
+      return {vp:vp, C:vp.stopDist[i], len:len, at:i, seg:-1, frac:0};
     }
     if(i+1<n){
       var q = P[i+1];
       if(T>p.d && T<q.a){
         var f = (T-p.d)/Math.max(1, q.a-p.d);
-        var A=STC[p.s], B=STC[q.s];
-        return {lat:A[0]+(B[0]-A[0])*f, lng:A[1]+(B[1]-A[1])*f, brg:bearingDeg(A,B), at:-1, seg:i, frac:f};
+        var ef = easeLeg(f, !p.ps, !q.ps);
+        return {vp:vp, C:vp.stopDist[i]+(vp.stopDist[i+1]-vp.stopDist[i])*ef, len:len, at:-1, seg:i, frac:f};
       }
     }
   }
   return null;
 }
 function posNow(tr){
-  var r = trainPos(tr, trainSec);
+  var r = trainState(tr, trainSec);
   if(r) return r;
-  if(trainSec < 5*3600) return trainPos(tr, trainSec+86400); // after-midnight services
+  if(trainSec < 5*3600) return trainState(tr, trainSec+86400); // after-midnight services
   return null;
 }
 function nextStopInfo(tr, pos){
@@ -1086,12 +1171,13 @@ function nextStopInfo(tr, pos){
 }
 
 // ---------- Map layers ----------
+var carSrc = null;        // GeoJSON source holding one polygon per car
+var lastCarKey = '';
+var lastTrainMode = '';
 function addTrainLayers(){
   if(!map || trainsOnMap) return;
-  var mainIdx = [7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39];
-  var hakoIdx = [0,1,2,3,4,5,6];
-  function line(idxs){ return {type:'Feature', properties:{}, geometry:{type:'LineString', coordinates: idxs.map(function(i){ return [STC[i][1], STC[i][0]]; })}}; }
-  map.addSource('track-src', {type:'geojson', data:{type:'FeatureCollection', features:[line(mainIdx), line(hakoIdx)]}});
+  function line(P){ return {type:'Feature', properties:{}, geometry:{type:'LineString', coordinates: P.pts.map(function(p){ return [p[1], p[0]]; })}}; }
+  map.addSource('track-src', {type:'geojson', data:{type:'FeatureCollection', features:[line(TRACKPATH.main), line(TRACKPATH.hako)]}});
   map.addLayer({id:'track-case', type:'line', source:'track-src', layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#ffffff','line-width':5,'line-opacity':0.85}});
   map.addLayer({id:'track-line', type:'line', source:'track-src', layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
   map.addSource('st-src', {type:'geojson', data:{type:'FeatureCollection', features: TRAINDATA.stations.map(function(nm,i){ return {type:'Feature', properties:{}, geometry:{type:'Point', coordinates:[STC[i][1], STC[i][0]]}}; })}});
@@ -1101,61 +1187,118 @@ function addTrainLayers(){
     var el = document.createElement('div'); el.className='stlabel'; el.textContent=nm;
     new maplibregl.Marker({element:el, anchor:'bottom'}).setLngLat([c[1], c[0]]).addTo(map);
   });
+  // Cars: one geographic polygon per car (20 m long at any zoom). In 2D
+  // mode they are flat fills; in 3D mode the same polygons extrude into
+  // solid car bodies that follow the map's 2D/3D switch.
+  map.addSource('train-cars-src', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
+  carSrc = map.getSource('train-cars-src');
+  map.addLayer({id:'train-cars-fill', type:'fill', source:'train-cars-src',
+    paint:{'fill-color':['get','c'], 'fill-opacity':0.95}});
+  map.addLayer({id:'train-cars-line', type:'line', source:'train-cars-src',
+    filter:['==',['get','sel'],1],
+    paint:{'line-color':'#111827', 'line-width':2}});
+  map.addLayer({id:'train-cars-ext', type:'fill-extrusion', source:'train-cars-src',
+    layout:{visibility:'none'},
+    paint:{'fill-extrusion-color':['get','c'], 'fill-extrusion-height':CAR_H,
+      'fill-extrusion-base':0.4, 'fill-extrusion-opacity':0.97}});
+  map.on('click', function(e){
+    if(!trainsVisible) return;
+    try{
+      var fs = map.queryRenderedFeatures(e.point, {layers:['train-cars-fill','train-cars-ext']});
+      if(fs && fs.length){
+        var tr = diaTrains[fs[0].properties.i];
+        if(tr) selectTrain(tr, true);
+      }
+    }catch(err){ /* layer not ready */ }
+  });
   trainsOnMap = true;
+}
+// Keep the car layers in step with the shadow map's 2D/3D switch.
+function syncTrainMode(){
+  if(!map || !trainsOnMap) return;
+  var m = state.mode;
+  if(m===lastTrainMode) return;
+  lastTrainMode = m;
+  try{
+    map.setLayoutProperty('train-cars-fill','visibility', m==='3d' ? 'none' : 'visible');
+    map.setLayoutProperty('train-cars-line','visibility', m==='3d' ? 'none' : 'visible');
+    map.setLayoutProperty('train-cars-ext','visibility', m==='3d' ? 'visible' : 'none');
+  }catch(e){}
+  lastCarKey = ''; // force a redraw under the new mode
 }
 
 // ---------- Markers ----------
 function makeMarker(tr){
-  var cars = carsFor(tr), col = typeCol(tr);
+  // Cars are GeoJSON polygons (true 20 m scale, 3D-capable); the DOM
+  // marker only carries the train-number label and a generous tap target.
   var el = document.createElement('div'); el.className='tmark';
   var hit = document.createElement('button'); hit.type='button'; hit.className='thit';
   hit.setAttribute('aria-label', '列車 ' + (tr.n || '無番') + ' ' + destName(tr) + '行の詳細');
   el.appendChild(hit);
-  var rot = document.createElement('div'); rot.className='trot';
-  var carsEl = document.createElement('div'); carsEl.className='tcars'; carsEl.style.setProperty('--tc', col);
-  var html = '';
-  for(var i=0;i<cars;i++) html += '<i></i>';
-  carsEl.innerHTML = html;
-  rot.appendChild(carsEl); el.appendChild(rot);
   var lab = document.createElement('div'); lab.className='tlabel';
   lab.textContent = tr.n || ((TRAINDATA.types[tr.t]||{}).ab || '');
   el.appendChild(lab);
   el.addEventListener('click', function(ev){ ev.stopPropagation(); selectTrain(tr, true); });
   hit.addEventListener('click', function(ev){ ev.stopPropagation(); selectTrain(tr, true); });
   var mk = new maplibregl.Marker({element:el, anchor:'center'}).setLngLat([130.4, 33.59]).addTo(map);
-  return {mk:mk, rot:rot, el:el};
+  return {mk:mk, el:el};
+}
+// One car body as a geographic rectangle: 20 m long, centred at path
+// distance D, aligned with the track tangent there.
+function carFeature(vp, D, col, tidx, sel){
+  var cp = pathPoint(vp, D);
+  var hl = CAR_LEN/2, hw = CAR_HALF_W;
+  var kx = 111320*Math.cos(cp.lat*Math.PI/180), ky = 111320;
+  function corner(sx, sy){
+    var dx = cp.tx*sx - cp.ty*sy, dy = cp.ty*sx + cp.tx*sy;
+    return [+(cp.lng + dx/kx).toFixed(6), +(cp.lat + dy/ky).toFixed(6)];
+  }
+  var ring = [corner(-hl,-hw), corner(hl,-hw), corner(hl,hw), corner(-hl,hw), corner(-hl,-hw)];
+  return {type:'Feature', properties:{c:col, i:tidx, sel:sel}, geometry:{type:'Polygon', coordinates:[ring]}};
 }
 function updateTrains(){
   if(!map || !trainsOnMap) return;
   if(!trainsVisible){
     if(markers.size){ markers.forEach(function(rec){ rec.mk.remove(); }); markers.clear(); }
+    if(carSrc && lastCarKey!=='empty'){ lastCarKey='empty'; carSrc.setData({type:'FeatureCollection', features:[]}); }
     var c0 = $('trainCount'); if(c0) c0.textContent = '列車は非表示（設定で表示できます） · ' + curDiaName + 'ダイヤ';
     return;
   }
   var showLabels = map.getZoom() >= 12.3;
   var seen = new Set();
   var dn=0, up=0;
+  var feats = [];
+  var b = map.getBounds();
   for(var i=0;i<diaTrains.length;i++){
     var tr = diaTrains[i];
-    var pos = posNow(tr);
-    if(!pos) continue;
+    var st = posNow(tr);
+    if(!st) continue;
     seen.add(tr);
     if(tr.d===0) dn++; else up++;
+    var cPt = pathPoint(st.vp, st.C);
     var rec = markers.get(tr);
     if(!rec){ rec = makeMarker(tr); markers.set(tr, rec); }
-    rec.mk.setLngLat([pos.lng, pos.lat]);
+    rec.mk.setLngLat([cPt.lng, cPt.lat]);
     // Markers outside the current view are clipped by the map anyway; hide
     // them outright so off-screen trains don't linger as unreachable buttons.
-    var b = map.getBounds();
-    var inView = pos.lng >= b.getWest() && pos.lng <= b.getEast() && pos.lat >= b.getSouth() && pos.lat <= b.getNorth();
+    var inView = cPt.lng >= b.getWest() && cPt.lng <= b.getEast() && cPt.lat >= b.getSouth() && cPt.lat <= b.getNorth();
     rec.el.style.display = inView ? '' : 'none';
-    rec.rot.style.transform = 'rotate(' + pos.brg.toFixed(1) + 'deg)';
     rec.el.classList.toggle('nolabel', !showLabels);
     rec.el.classList.toggle('sel', tr===selTrain);
+    // One polygon per car, each centred on the track at its own distance
+    // behind the train's front, so the formation bends with the track.
+    var cars = carsFor(tr), col = typeCol(tr), sel = (tr===selTrain) ? 1 : 0;
+    for(var k=0;k<cars;k++){
+      feats.push(carFeature(st.vp, st.C + st.len/2 - (k*CAR_PITCH + CAR_LEN/2), col, i, sel));
+    }
   }
   markers.forEach(function(rec, tr){
     if(!seen.has(tr)){ rec.mk.remove(); markers.delete(tr); }
   });
+  if(carSrc){
+    var key = trainSec.toFixed(2) + '|' + feats.length + '|' + (selTrain ? diaTrains.indexOf(selTrain) : -1);
+    if(key !== lastCarKey){ lastCarKey = key; carSrc.setData({type:'FeatureCollection', features:feats}); }
+  }
   var now = performance.now();
   if(now - lastHudAt > 400){
     lastHudAt = now;
@@ -1175,12 +1318,12 @@ function posText(tr){
   var pos = posNow(tr);
   if(!pos){
     var P = effPts(tr);
-    return '現在は走行していません（' + svcFmt(P[0].d) + ' ' + orgName(tr) + '発 ～ ' + svcFmt(P[P.length-1].a) + ' ' + destName(tr) + '着）';
+    return '現在は走行していません（' + svcFmt(P[0].d, true) + ' ' + orgName(tr) + '発 ～ ' + svcFmt(P[P.length-1].a, true) + ' ' + destName(tr) + '着）';
   }
   var info = nextStopInfo(tr, pos);
-  if(info.at) return stName(info.at.s) + '駅に停車中' + (info.next ? '（次は ' + stName(info.next.s) + ' ' + svcFmt(info.next.a) + '着）' : '（終着）');
+  if(info.at) return stName(info.at.s) + '駅に停車中' + (info.next ? '（次は ' + stName(info.next.s) + ' ' + svcFmt(info.next.a, true) + '着）' : '（終着）');
   var P2 = effPts(tr), from = P2[pos.seg], to = P2[pos.seg+1];
-  return stName(from.s) + ' → ' + stName(to.s) + ' 間を走行中（' + stName(to.s) + ' ' + svcFmt(to.a) + '着）';
+  return stName(from.s) + ' → ' + stName(to.s) + ' 間を走行中（' + stName(to.s) + ' ' + svcFmt(to.a, true) + '着）';
 }
 function fillDetail(tr, open){
   var P = effPts(tr), ty = TRAINDATA.types[tr.t] || {};
@@ -1194,7 +1337,7 @@ function fillDetail(tr, open){
   var rows = '';
   rows += '<dt>列車番号</dt><dd><b>' + escHtml(tr.n || '（無番）') + '</b></dd>';
   rows += '<dt>種別</dt><dd>' + escHtml(ty.name || '') + '</dd>';
-  rows += '<dt>行先</dt><dd>' + escHtml(destName(tr)) + '（' + escHtml(orgName(tr)) + ' ' + svcFmt(P[0].d) + '発 → ' + svcFmt(P[P.length-1].a) + '着）</dd>';
+  rows += '<dt>行先</dt><dd>' + escHtml(destName(tr)) + '（' + escHtml(orgName(tr)) + ' ' + svcFmt(P[0].d, true) + '発 → ' + svcFmt(P[P.length-1].a, true) + '着）</dd>';
   rows += '<dt>運用</dt><dd><b>' + escHtml(tr.on || '—') + '</b>' + (tr.o && tr.o!==tr.on ? '（' + escHtml(tr.o) + '）' : '') + (tr.pv || tr.nx ? '　<span style="color:var(--muted)">' + (tr.pv ? '前 ' + escHtml(tr.pv) : '') + (tr.pv && tr.nx ? ' · ' : '') + (tr.nx ? '次 ' + escHtml(tr.nx) : '') + '</span>' : '') + '</dd>';
   rows += '<dt>編成</dt><dd>' + carsHtml + '</dd>';
   rows += '<dt>現在位置</dt><dd><span class="tt-live">' + escHtml(posText(tr)) + '</span></dd>';
@@ -1230,23 +1373,16 @@ function openTimetable(tr){
   var pos = posNow(tr);
   var nowIdx = -1;
   if(pos){ var info = nextStopInfo(tr, pos); var target = info.at || info.next; if(target){ for(var i=0;i<rows.length;i++){ if(rows[i].s===target.s){ nowIdx=i; break; } } } }
-  var hasJR = rows.some(function(r){ return r.s>=JR_FROM; });
   var h = '<table class="tt-table"><tr><th>駅</th><th>番線</th><th>着</th><th>発</th></tr>';
   rows.forEach(function(r, i){
     var cls = r.ps ? ' class="pass"' : (i===nowIdx ? ' class="nowrow"' : '');
     if(r.ps){ h += '<tr' + cls + '><td class="st">' + escHtml(stName(r.s)) + '</td><td>' + escHtml(trackName(r.s, r.tk)) + '</td><td colspan="2">通過 ' + svcFmt(r.ra) + '</td></tr>'; return; }
-    var av, dv;
-    if(r.s>=JR_FROM){
-      av = (i===0) ? '—' : (i===rows.length-1 ? svcFmt(r.ra) : svcFmt(r.rd-15, true));
-      dv = (i===rows.length-1) ? '—' : svcFmt(r.rd+15, true);
-    } else {
-      av = (i===0) ? '—' : svcFmt(r.ra);
-      dv = (i===rows.length-1) ? '—' : svcFmt(r.rd);
-    }
+    var av = (i===0) ? '—' : svcFmt(r.a, true);
+    var dv = (i===rows.length-1) ? '—' : svcFmt(r.d, true);
     h += '<tr' + cls + '><td class="st">' + escHtml(stName(r.s)) + '</td><td>' + escHtml(trackName(r.s, r.tk)) + '</td><td>' + av + '</td><td>' + dv + '</td></tr>';
   });
   h += '</table>';
-  if(hasJR) h += '<p class="tt-note">※ 筑肥線内は停車時間が分からないため、時刻表の発車時刻の15秒前に到着し、15秒後に出発するものとして走行・表示しています（テスト仕様）。地下鉄線内はダイヤファイルの時刻どおりです。</p>';
+  h += '<p class="tt-note">※ ダイヤファイルの時刻は分単位です。着・発の区別がない駅（地下鉄のほとんどの駅と筑肥線の全駅）は、表示時刻の15秒前に到着し15秒後に出発するものとして、秒単位で走行・表示しています（テスト仕様）。着・発が分かれている駅はファイルの時刻どおりです。</p>';
   $('ttBody').innerHTML = h;
   $('ttSheet').classList.remove('hide');
   var nr = $('ttBody').querySelector('tr.nowrow');
@@ -1271,6 +1407,7 @@ function setDia(name){
   markers.clear();
   document.querySelectorAll('#diaSeg [data-dia]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-dia')===name); });
   lastHudAt = 0;
+  lastCarKey = '';
   updateTrains();
 }
 window.__trainSetSec = function(sec){ trainSec = sec; lastMinuteShown = -1; };
@@ -1296,6 +1433,7 @@ function trainLoop(){
     var h = Math.floor(trainSec/3600), m = Math.floor(trainSec%3600/60), s = Math.floor(trainSec%60);
     tt.textContent = String(h).padStart(2,'0') + ':' + String(m).padStart(2,'0') + ':' + String(s).padStart(2,'0');
   }
+  syncTrainMode();
   updateTrains();
 }
 
