@@ -1077,7 +1077,7 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
 <script id="layoutData">var SAVED_LAYOUT={
   "format": "fukuchika-track-layout",
   "version": 2,
-  "exportedAt": "2026-11-29T12:30:32.890Z",
+  "exportedAt": "2026-11-29T14:02:45.664Z",
   "note": "network.nodes は駅（kind:\"st\"、station=駅インデックス）と分岐点（kind:\"j\"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:\"j\"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。この連絡線は長さ5m未満で、線路そのものではないため地図の通常表示には描かれません（線路エディタでは破線で表示され、選択すると説明と削除ボタンが出ます）。読み込み時に線路が切れていた区間を仮につないだ連絡線には repair:true が付き、エディタで区別できます。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。stations[s].platPos は、番線ごとに線路の上に置いたホームの点（{番線インデックス: [緯度, 経度]}）で、列車はその番線を使うとき駅の点ではなくその点に停まります（platPos がある番線の tracks の offset は、その点から求めた横位置です）。同じ駅名のエントリが2つある駅（中洲川端）では番線設定（platPos と tracks）が両エントリで共有され、片方の編集がもう片方にも自動で反映されます。読み込み時に、配置済みの駅同士が線路でつながっていない区間があると、最も近いノード同士を xover の渡り線で仮につなぎます（repairConnectivity）。",
   "stationNames": [
     "貝塚",
@@ -2408,22 +2408,22 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         "id": "n241",
         "kind": "j",
         "station": null,
-        "lat": 33.583259,
-        "lng": 130.358549
+        "lat": 33.583151,
+        "lng": 130.358224
       },
       {
         "id": "n242",
         "kind": "j",
         "station": null,
-        "lat": 33.583022,
-        "lng": 130.357728
+        "lat": 33.582993,
+        "lng": 130.357513
       },
       {
         "id": "n243",
         "kind": "j",
         "station": null,
-        "lat": 33.583271,
-        "lng": 130.358589
+        "lat": 33.583214,
+        "lng": 130.358429
       },
       {
         "id": "n244",
@@ -2436,8 +2436,8 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         "id": "n246",
         "kind": "j",
         "station": null,
-        "lat": 33.582963,
-        "lng": 130.357283
+        "lat": 33.582848,
+        "lng": 130.356533
       },
       {
         "id": "n247",
@@ -12718,10 +12718,6 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
             130.327141
           ],
           [
-            33.583604,
-            130.327199
-          ],
-          [
             33.583597,
             130.327259
           ]
@@ -12768,10 +12764,6 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
           [
             33.583563,
             130.327257
-          ],
-          [
-            33.583569,
-            130.327198
           ],
           [
             33.583569,
@@ -14855,12 +14847,12 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         "single": true,
         "pts": [
           [
-            33.583259,
-            130.358549
+            33.583151,
+            130.358224
           ],
           [
-            33.583022,
-            130.357728
+            33.582993,
+            130.357513
           ]
         ]
       },
@@ -14871,12 +14863,12 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         "single": true,
         "pts": [
           [
-            33.583259,
-            130.358549
+            33.583151,
+            130.358224
           ],
           [
-            33.583271,
-            130.358589
+            33.583214,
+            130.358429
           ]
         ]
       },
@@ -14887,8 +14879,8 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         "single": true,
         "pts": [
           [
-            33.583271,
-            130.358589
+            33.583214,
+            130.358429
           ],
           [
             33.583342,
@@ -14928,8 +14920,8 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         "single": true,
         "pts": [
           [
-            33.583271,
-            130.358589
+            33.583214,
+            130.358429
           ],
           [
             33.583257,
@@ -15036,24 +15028,24 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
             130.355655
           ],
           [
-            33.582785,
-            130.355969
+            33.582767,
+            130.355971
           ],
           [
-            33.582834,
-            130.356283
+            33.582767,
+            130.356274
           ],
           [
-            33.582843,
-            130.356586
+            33.582779,
+            130.356577
           ],
           [
-            33.582858,
-            130.356903
+            33.582824,
+            130.35691
           ],
           [
-            33.582895,
-            130.357231
+            33.582874,
+            130.357167
           ],
           [
             33.582914,
@@ -15089,12 +15081,12 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         "single": true,
         "pts": [
           [
-            33.583022,
-            130.357728
+            33.582993,
+            130.357513
           ],
           [
-            33.582963,
-            130.357283
+            33.582848,
+            130.356533
           ]
         ]
       },
@@ -15399,7 +15391,7 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         },
         {
           "name": "留置線",
-          "offset": 5.2,
+          "offset": 4.7,
           "siding": false,
           "deleted": false
         },
@@ -15440,8 +15432,8 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
           130.40633
         ],
         "5": [
-          33.594004,
-          130.405485
+          33.593783,
+          130.40526
         ],
         "6": [
           33.594911,
@@ -15631,7 +15623,7 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         },
         {
           "name": "留置線",
-          "offset": -5.8,
+          "offset": -5.5,
           "siding": false,
           "deleted": false
         },
@@ -15672,8 +15664,8 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
           130.40633
         ],
         "5": [
-          33.594004,
-          130.405485
+          33.593783,
+          130.40526
         ],
         "6": [
           33.594911,
@@ -15845,7 +15837,7 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
         },
         {
           "name": "留",
-          "offset": 28.3,
+          "offset": 39.2,
           "siding": false,
           "deleted": false
         }
@@ -15866,8 +15858,8 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
           130.3594
         ],
         "3": [
-          33.583111,
-          130.358037
+          33.583037,
+          130.357712
         ]
       }
     },
@@ -17242,7 +17234,19 @@ function edgeRunCost(E, dir){
   // dead-end buffer tracks or loop hundreds of metres around a
   // station rather than cross at the throat built for exactly that
   // move), while still costing clearly more than plain running.
-  if(E.xover) return c*3 + 60;
+  // A connector only a few metres long is not a crossover a train
+  // can traverse, though: it is the drawn link where the two lines
+  // of a pair tie into neighbouring nodes — the two platform tracks
+  // at a terminus, the rungs beside a scissors. Priced like a real
+  // crossover it undercuts the actual scissors nearby, and trains
+  // took it: departures from Fukuoka Airport's 1番線 crossed to the
+  // 2番線 line over the 3.8 m link between the platform centres
+  // instead of running out on their own line to the scissors west
+  // of the station, and Meinohama trains crossed on the 1.9 m rungs
+  // beside the double crossover instead of on the crossover itself.
+  // Price such links as a last resort — still usable where one is
+  // the only connection, never a shortcut past a real crossover.
+  if(E.xover) return c*3 + 60 + (c < 12 ? 600 : 0);
   if(dir!=null && E.lane!=null){
     var k = physK(E);
     var want = dir===0 ? RUN_HALF : -RUN_HALF;
@@ -18626,7 +18630,7 @@ function shuntVpBuild(s, fromTk, toTk, dir){
   if(fromTk===toTk || !NET) return null;
   var from = shuntAnchor(s, fromTk), to = shuntAnchor(s, toTk);
   if(!from || !to) return null;
-  var pts = null;
+  var pts = null, glide = false;
   if(from.kind==='pt' && to.kind==='pt' && from.eid===to.eid){
     var E0 = NET.edges[from.eid];
     pts = edgeSubPts2(E0, Math.min(from.along, to.along), Math.max(from.along, to.along));
@@ -18691,6 +18695,7 @@ function shuntVpBuild(s, fromTk, toTk, dir){
     // No track route (or none drawn): glide straight between the
     // two tracks' points at the station.
     pts = [shuntPoint(s, from, fromTk, dir), shuntPoint(s, to, toTk, dir)];
+    glide = true;
   }
   // A shunt out of a platform whose station node sits off the line
   // inherits the same junction stub as the service path (the move
@@ -18700,9 +18705,113 @@ function shuntVpBuild(s, fromTk, toTk, dir){
     var stubbedSh = dropJunctionStubs(pts, null);
     if(stubbedSh) pts = stubbedSh;
   }
-  var vp = {pts:pts, profD:[0], profO:[0], profED:[0], profEV:[effElev(s)], frameSign:(dir===0 ? 1 : -1)};
+  // ---------- End overrun: no squashing during siding moves ----------
+  // The path used to run exactly from the departure anchor to the
+  // arrival anchor, and trainState ran the train's centre over that
+  // whole distance — so at the start of the move half the formation
+  // stuck out past the path's first point, and at the end half of it
+  // stuck out past the last point, and every car out there was
+  // clamped onto the end point: the set visibly squashed up at both
+  // ends of every siding move. Extend the path up to 75 m past both
+  // anchors along the track (the same overrun the terminus extension
+  // gives service paths; where the track runs out, the rest is
+  // filled straight along its end direction), and record where the
+  // two anchors sit on the extended path (c0/c1). trainState runs
+  // the centre from c0 to c1, so the whole formation stays stretched
+  // out on real track for the entire move.
+  var SH_EXT = 75;
+  function chainLenSh(arr){ var L = 0; for(var i=1;i<arr.length;i++) L += havM(arr[i-1], arr[i]); return L; }
+  function tanAtSh(atStart){
+    if(!pts || pts.length<2) return null;
+    var pA = atStart ? pts[0] : pts[pts.length-1], pB = atStart ? pts[1] : pts[pts.length-2];
+    var kxT = 111320*Math.cos(pA[0]*Math.PI/180);
+    var vx = (pA[1]-pB[1])*kxT, vy = (pA[0]-pB[0])*111320, vl = Math.hypot(vx, vy);
+    if(!(vl>0.01)) return null;
+    return [vx/vl, vy/vl];   // unit (east, north) pointing outward at that end of the path
+  }
+  function topUpSh(base, out, tan, target){
+    if(!tan) return out;
+    var chain = [base].concat(out), L = chainLenSh(chain);
+    if(L >= target - 0.5) return out;
+    var res = out.slice(), last = chain[chain.length-1], need = target - L;
+    while(need > 0.5){
+      var stp = Math.min(15, need);
+      var kxS = 111320*Math.cos(last[0]*Math.PI/180);
+      last = [last[0] + tan[1]*stp/111320, last[1] + tan[0]*stp/kxS];
+      res.push(last); need -= stp;
+    }
+    return res;
+  }
+  function walkOutSh(nid, excludeEid, hx, hy, maxLen){
+    var out = [], got = 0, cur = nid, came = excludeEid, cx = hx, cy = hy;
+    for(var hop=0; hop<12 && got < maxLen - 0.05; hop++){
+      var bestE = null, bestDot = 0.25, inc = incidentEdges(cur);
+      for(var ci=0; ci<inc.length; ci++){
+        var CE = NET.edges[inc[ci]];
+        if(!CE || CE.id===came || CE.xover) continue;
+        var aw = edgeAwayDir(CE, cur);
+        if(!aw) continue;
+        var dt = aw[0]*cx + aw[1]*cy;
+        if(dt>bestDot){ bestDot = dt; bestE = CE; }
+      }
+      if(!bestE) break;
+      var take = Math.min(bestE.total, maxLen - got), seg, far;
+      if(bestE.a===cur){ seg = edgeSubPts2(bestE, 0, take).slice(1); far = bestE.b; }
+      else { seg = edgeSubPts2(bestE, bestE.total - take, bestE.total).slice(0, -1).reverse(); far = bestE.a; }
+      for(var si=0; si<seg.length; si++) out.push(seg[si]);
+      got += take;
+      if(out.length>=2){
+        var q1 = out[out.length-2], q2 = out[out.length-1];
+        var kxH = 111320*Math.cos(q2[0]*Math.PI/180);
+        var vxH = (q2[1]-q1[1])*kxH, vyH = (q2[0]-q1[0])*111320, vlH = Math.hypot(vxH, vyH);
+        if(vlH>0.01){ cx = vxH/vlH; cy = vyH/vlH; }
+      }
+      if(take < bestE.total - 0.01) break;
+      came = bestE.id; cur = far;
+    }
+    return out;
+  }
+  // Points continuing from a placed anchor along its own edge
+  // toward end `end` (outward order, anchor itself excluded), then
+  // across further nodes when that edge runs out short of maxLen.
+  function extFromAnchor(anc, end, tan, maxLen){
+    var E = NET.edges[anc.eid]; if(!E) return [];
+    var out;
+    if(end==='a') out = edgeSubPts2(E, 0, anc.along).slice(0, -1).reverse();
+    else out = edgeSubPts2(E, anc.along, E.total).slice(1);
+    var far = end==='a' ? E.a : E.b;
+    var got = chainLenSh([[anc.lat, anc.lng]].concat(out));
+    if(got < maxLen - 0.5 && tan) out = out.concat(walkOutSh(far, E.id, tan[0], tan[1], maxLen - got));
+    return out;
+  }
+  var origTotal = chainLenSh(pts);
+  var tanS = tanAtSh(true), tanE = tanAtSh(false);
+  var extS = [], extE = [];
+  if(glide){
+    extS = topUpSh(pts[0], [], tanS, SH_EXT);
+    extE = topUpSh(pts[pts.length-1], [], tanE, SH_EXT);
+  } else {
+    if(from.kind==='pt'){
+      // Away from the end the route leaves through (or, when both
+      // anchors share one edge, away from the travel direction).
+      var endS = best ? (best.ex.end==='a' ? 'b' : 'a') : (to.along >= from.along ? 'a' : 'b');
+      extS = extFromAnchor(from, endS, tanS, SH_EXT);
+    } else if(tanS) extS = walkOutSh(from.nid, null, tanS[0], tanS[1], SH_EXT);
+    extS = topUpSh(pts[0], extS, tanS, SH_EXT);
+    if(to.kind==='pt'){
+      // Past the arrival anchor, away from the end the route
+      // entered through (or along the travel direction on one edge).
+      var endE = best ? (best.en.end==='a' ? 'b' : 'a') : (to.along >= from.along ? 'b' : 'a');
+      extE = extFromAnchor(to, endE, tanE, SH_EXT);
+    } else if(tanE) extE = walkOutSh(to.nid, null, tanE[0], tanE[1], SH_EXT);
+    extE = topUpSh(pts[pts.length-1], extE, tanE, SH_EXT);
+  }
+  var c0 = chainLenSh([pts[0]].concat(extS)), c1 = c0 + origTotal;
+  if(extS.length) pts = extS.slice().reverse().concat(pts);
+  if(extE.length) pts = pts.concat(extE);
+  var vp = {pts:pts, profD:[0], profO:[0], profED:[0], profEV:[effElev(s)], frameSign:(dir===0 ? 1 : -1), c0:c0, c1:c1};
   prepPath(vp);
-  if(!(vp.total > 0.5)) return null;
+  if(!(origTotal > 0.5)) return null;
   return vp;
 }
 
@@ -18764,7 +18873,7 @@ function trainState(tr, T){
     var vpI = shuntVp(plan.o.s, plan.o.tk, P[0].tk, tr.d);
     if(vpI && T < plan.o.t2){
       var fI = easeLeg((T-plan.o.t1)/Math.max(1, plan.o.t2-plan.o.t1), true, true);
-      return {vp:vpI, C:vpI.total*fI, len:len, at:-1, seg:-1, frac:0, shunt:'in', shuntS:plan.o.s};
+      return {vp:vpI, C:vpI.c0 + (vpI.c1-vpI.c0)*fI, len:len, at:-1, seg:-1, frac:0, shunt:'in', shuntS:plan.o.s};
     }
     return {vp:R0.vp, C:R0.vp.stopDist[0], len:len, at:0, seg:-1, frac:0};
   }
@@ -18786,7 +18895,7 @@ function trainState(tr, T){
           if(vpO){
             if(T < st.t2){
               var fO = easeLeg((T-st.t1)/Math.max(1, st.t2-st.t1), true, true);
-              return {vp:vpO, C:vpO.total*fO, len:len, at:-1, seg:-1, frac:0, shunt:'out', shuntS:st.s};
+              return {vp:vpO, C:vpO.c0 + (vpO.c1-vpO.c0)*fO, len:len, at:-1, seg:-1, frac:0, shunt:'out', shuntS:st.s};
             }
             var lk = plan.linkOut;
             if(lk && T >= lk.so.t1){
@@ -18795,13 +18904,13 @@ function trainState(tr, T){
               if(vpB){
                 if(T < lk.so.t2){
                   var fB = easeLeg((T-lk.so.t1)/Math.max(1, lk.so.t2-lk.so.t1), true, true);
-                  return {vp:vpB, C:vpB.total*fB, len:len, at:-1, seg:-1, frac:0, shunt:'back', shuntS:st.s};
+                  return {vp:vpB, C:vpB.c0 + (vpB.c1-vpB.c0)*fB, len:len, at:-1, seg:-1, frac:0, shunt:'back', shuntS:st.s};
                 }
                 var RB = routeForTrain(lk.nx);
                 if(RB.ok) return {vp:RB.vp, C:RB.vp.stopDist[0], len:len, at:-1, seg:-1, frac:0, shunt:'back', shuntS:st.s};
               }
             }
-            return {vp:vpO, C:vpO.total, len:len, at:-1, seg:-1, frac:0, shunt:'siding', shuntS:st.s};
+            return {vp:vpO, C:vpO.c1, len:len, at:-1, seg:-1, frac:0, shunt:'siding', shuntS:st.s};
           }
         }
         return {vp:vp, C:vp.stopDist[i], len:len, at:i, seg:-1, frac:0};
@@ -19023,7 +19132,12 @@ function updateTrains(){
     rec.el.classList.toggle('sel', tr===selTrain);
     // One polygon per car, each centred on the track at its own distance
     // behind the train's front, so the formation bends with the track.
-    var cars = carsFor(tr), col = typeCol(tr), sel = (tr===selTrain) ? 1 : 0;
+    // The colour follows the displayed train, like the label above:
+    // when a turnaround working reaches its terminus and the number
+    // flips to the next train, the cars take that train's type colour
+    // too, instead of keeping the arriving working's colour until it
+    // sets off.
+    var cars = carsFor(tr), col = typeCol(dtr), sel = (tr===selTrain) ? 1 : 0;
     var fixedO = st.at>=0 ? profAt(st.vp.profD, st.vp.profO, st.C) : null;
     for(var k=0;k<cars;k++){
       feats.push(carFeature(st.vp, st.C + st.len/2 - (k*CAR_PITCH + CAR_LEN/2), col, i, sel, fixedO));
