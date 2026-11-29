@@ -265,8 +265,8 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 .editor-panel{position:absolute;left:12px;right:12px;top:12px;z-index:1005;background:var(--panel);border:1px solid var(--border);border-radius:16px;padding:12px 14px;box-shadow:0 10px 30px rgba(0,0,0,.16);max-height:54dvh;overflow-y:auto;overscroll-behavior:contain}
 @media(min-width:720px){.editor-panel{left:16px;right:auto;top:16px;width:404px;max-height:calc(100dvh - var(--tbh,118px) - 32px)}}
 .editor-panel .ts-head{top:-12px}
-.ed-tools{margin-top:10px;display:flex;width:100%}
-.ed-tools button{flex:1;padding:0 6px}
+.ed-tools{margin-top:10px;display:flex;width:100%;flex-wrap:wrap}
+.ed-tools button{flex:1 1 30%;padding:0 6px;white-space:nowrap}
 .ed-hint{font-size:12px;color:var(--muted);line-height:1.6;margin:8px 0 0}
 .ed-sec{margin-top:14px;border-top:1px dashed var(--border);padding-top:10px}
 .ed-sec h3{font-size:13px;margin:0 0 4px;letter-spacing:.03em}
@@ -309,7 +309,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
     <label class="toggle"><input type="checkbox" id="chkXray" checked> 3Dで地下の列車を見せる</label>
     <span style="font-size:12px;color:var(--muted)">オンにすると、3D表示で地図と建物が半透明になり、地表の下を走る地下区間の列車が見えます（地表にも列車のシルエットを表示）。</span>
   </div>
-  <div style="margin-top:8px;font-size:12px;color:var(--muted);line-height:1.6">列車はファイルの番線データどおりに、各駅でその番線の線路（ホーム）へ入ります。3D表示では地下区間（地表の下）と高架区間（高架の上）も再現します（高さは目安：地下 −13m・高架 +6.5m）。線路の形・駅の位置・番線の横位置は、下のバーの「線路エディタ」から自分で直せます。</div>
+  <div style="margin-top:8px;font-size:12px;color:var(--muted);line-height:1.6">列車は、線路エディタで敷いた配線（線路・駅・番線）の上を、停車駅までの進路を計算して走り、各駅でその番線の線路（ホーム）へ入ります。3D表示では地下区間（地表の下）と高架区間（高架の上）も再現します（高さは目安：地下 −13m・高架 +6.5m）。配線は下のバーの「線路エディタ」から一から引き直せます。</div>
   <div class="settings-status">
     <div class="loadbar" id="loadbar"><i></i></div>
     <div class="status" id="status">地図を読み込んでいます…</div>
@@ -389,16 +389,32 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
   <div class="ts-head">
     <div>
       <h2>線路エディタ</h2>
-      <div class="ts-dest">線路を自分で敷いて、駅と番線を設定できます</div>
+      <div class="ts-dest">配線を一から引いて、線路の上に駅と番線を配置できます</div>
     </div>
     <button class="legend-btn" id="edClose" type="button">閉じる</button>
   </div>
   <div class="seg ed-tools" role="group" aria-label="編集ツール" id="edTools">
     <button type="button" data-tool="move" class="active">動かす</button>
+    <button type="button" data-tool="draw">線路を敷く</button>
+    <button type="button" data-tool="place">駅を置く</button>
+    <button type="button" data-tool="plat">番線</button>
     <button type="button" data-tool="add">頂点を追加</button>
-    <button type="button" data-tool="del">頂点を削除</button>
+    <button type="button" data-tool="del">削除</button>
   </div>
   <p class="ed-hint" id="edHint"></p>
+  <div class="ed-row hide" id="edDrawBar">
+    <span class="ed-note" id="edDrawInfo" style="flex:1;min-width:180px;margin:0"></span>
+    <button class="btn btn-sm" id="edDrawDone" type="button">線路を確定</button>
+    <button class="legend-btn" id="edDrawCancel" type="button">取り消し</button>
+  </div>
+  <div class="ed-sec">
+    <h3>配線の状態</h3>
+    <div class="ed-note" id="edNetStatus">読み込み中…</div>
+    <div class="ed-row">
+      <button class="btn btn-sm" id="edClear" type="button">配線を一から引き直す</button>
+    </div>
+    <p class="ed-note">全部消すと列車は走れなくなります。「線路を敷く」で線路を引き、「駅を置く」で線路の上に駅を配置し、「番線」で各駅のホームを設定すると、列車が進路を計算して走ります。</p>
+  </div>
   <div class="ed-sec">
     <h3>駅の設定</h3>
     <div class="ed-row">
@@ -407,14 +423,18 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
     </div>
     <div id="edStationBody"></div>
   </div>
+  <div class="ed-sec hide" id="edEdgeSec">
+    <h3>区間の設定</h3>
+    <div id="edEdgeBody"></div>
+  </div>
   <div class="ed-sec">
     <h3>レイアウトのファイル</h3>
-    <p class="ed-note">線路・駅・番線の設定をJSONファイルに書き出せます（フクチカナビ本体への取り込み用）。書き出したファイルを読み込めば、このエディタでも続きを編集できます。「GitHub Pages用 index.html をダウンロード」したファイルにも、現在のレイアウトが埋め込まれます。</p>
+    <p class="ed-note">配線（線路・駅・分岐点）・駅・番線の設定をJSONファイルに書き出せます（形式：fukuchika-track-layout v2、フクチカナビ本体への取り込み用）。書き出したファイルを読み込めば、このエディタでも続きを編集できます。「GitHub Pages用 index.html をダウンロード」したファイルにも、現在のレイアウトが埋め込まれます。</p>
     <div class="ed-row">
       <button class="btn btn-sm" id="edExport" type="button">書き出し（JSON）</button>
       <button class="btn btn-sm" id="edImportBtn" type="button">読み込み</button>
       <input type="file" id="edImportFile" accept="application/json,.json" class="hide">
-      <button class="btn btn-sm" id="edReset" type="button">標準に戻す</button>
+      <button class="btn btn-sm" id="edReset" type="button">標準の配線に戻す</button>
     </div>
     <div class="ed-msg" id="edMsg" role="status"></div>
   </div>
@@ -1055,10 +1075,11 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
 // leave 15s after it. Stops whose file times already differ keep them.
 // Cars are drawn as geographic polygons (GeoJSON), one car = 20 m at any
 // zoom, and become 3D extrusions when the map is in 3D mode.
-// Trains follow the file's own 番線 data: each station's tracks are laid
-// out as drawn wiring (up/down running lines + one line per platform
-// track, at real track spacing) and every train eases into its assigned
-// track at each station, back out to its running line between stations.
+// Trains run on a track network (nodes = stations/junctions, edges =
+// stretches of track) that the user lays in the track editor: for every
+// leg between two stops the train searches the network for a route and
+// follows it, easing into its assigned platform track (the file's 番線
+// data + the editor's track settings) at each station.
 // In 3D the trains also follow the line's height: the subway (Airport +
 // Hakozaki lines) runs underground, Meinohama and the Itoshima section
 // of the Chikuhi line run on a viaduct deck, the rest at grade.
@@ -1148,20 +1169,23 @@ function prepPath(P){
 }
 prepPath(TRACKPATH.main); prepPath(TRACKPATH.hako);
 
-// ---------- Wiring from the file's 番線 data + line elevation ----------
-// Every stop in TRAINDATA carries the track index (番線) the file assigns
-// at that station. Each station's tracks are laid out across the line at
-// real track spacing, ordered by track number; which end of the row the
-// numbers start from is chosen per station so the file's own main track
-// for Kudari trains (the modal track index over all dias) sits on the
-// Kudari side, matching left-hand running. A train's lateral offset
-// follows its assigned track at every station and eases back to its
-// running line (up/down) between stations, so trains visibly swing into
-// their own platform track on approach. The same wiring is drawn on the
-// map: up/down running lines plus one line per platform track.
-// Elevation (for 3D; approximate, for the prototype): the subway runs
-// underground at -13 m, Meinohama and the Itoshima viaduct section of
-// the Chikuhi line run at +6.5..7 m, everything else is at grade.
+// ---------- Wiring: a track network the user lays, trains route over ----------
+// The wiring is a graph (the "network"): nodes are stations and
+// junctions, edges are stretches of track (polylines) between two nodes.
+// Each station node carries its platform tracks (番線) from the file's
+// data plus the editor's settings, laid out across the line at real
+// track spacing. A train computes its own route over the network: for
+// every leg between two of its stops it searches the graph for a path,
+// then runs along the concatenated geometry, easing into its assigned
+// platform track at each station and back out to its running line
+// between stations. If a station is not placed, or a leg is not
+// connected, the train cannot run (the editor's status says how many).
+// The default network is built from the OSM track paths and the file's
+// 番線 data, but the user can erase it and lay a new one from scratch
+// in the track editor. Elevation (for 3D; approximate, for the
+// prototype): the subway runs underground at -13 m, Meinohama and the
+// Itoshima viaduct section of the Chikuhi line run at +6.5..7 m, the
+// rest at grade.
 var TRACK_SPACING = 3.8;   // m between adjacent track centres at stations
 var RUN_HALF = 1.9;        // m from the centre line to each running line
 var ST_ELEV = [
@@ -1213,13 +1237,6 @@ function platOffset(s, tk, d){
   }
   return d===0 ? RUN_HALF : -RUN_HALF;
 }
-// West of Chikuzen-Maebaru the Chikuhi line is single track, as is any
-// leg touching a one-track station: both directions share the centre.
-function isSingleLeg(sA, sB){
-  if(sA>=27 || sB>=27) return true;
-  var A = ST_LAYOUT[sA], B = ST_LAYOUT[sB];
-  return (A && A.n<=1) || (B && B.n<=1);
-}
 // Smooth profile lookup: value at distance D over control points (pd, pv).
 function profAt(pd, pv, D){
   var n = pd.length;
@@ -1232,16 +1249,7 @@ function profAt(pd, pv, D){
   f = f*f*(3-2*f);
   return pv[j-1] + (pv[j]-pv[j-1])*f;
 }
-// Elevation control points per track path (station distance -> height).
-function buildElevProfiles(){
-  [TRACKPATH.main, TRACKPATH.hako].forEach(function(P){
-    var keys = Object.keys(P.st).map(Number).sort(function(a,b){ return a-b; });
-    P.elevD = keys.map(function(k){ return P.st[k]; });
-    P.elevV = keys.map(function(k){ return ST_ELEV[k]; });
-  });
-}
-buildElevProfiles();
-// Point + tangent at distance D along a raw TRACKPATH (path direction).
+// Point + tangent at distance D along a raw polyline path ({pts, cum}).
 function rawPathPoint(P, D){
   var pts=P.pts, cum=P.cum, total=P.total;
   if(D<0) D=0; if(D>total) D=total;
@@ -1257,7 +1265,7 @@ function rawPathPoint(P, D){
   return {lat:lat, lng:lng, tx:tx/tl, ty:ty/tl};
 }
 // Polyline of a path offset laterally by off metres (fixed frame:
-// positive = left of the path/Kudari direction), sampled every ~25 m.
+// positive = left of the path direction), sampled every ~25 m.
 function wireSeg(P, dA, dB, off){
   var coords=[];
   var n=Math.max(1, Math.ceil(Math.abs(dB-dA)/25));
@@ -1273,108 +1281,240 @@ function zoneOf(eA, eB){
   if(Math.max(eA,eB)>=3 && Math.min(eA,eB)>-5) return 'e';
   return 'g';
 }
-// The drawn wiring: up/down running lines per inter-station leg (one
-// centre line where the leg is single track), one line per platform
-// track at every station, and viaduct deck ribbons under elevated legs.
+// ---------- The track network (nodes + edges) ----------
+// node: {id, kind:'st'|'j', s:station index|null, lat, lng}
+// edge: {id, a, b, pts:[[lat,lng],...], single:bool, cum, total}
+// Invariant: an edge's first/last points are exactly its nodes'
+// positions. Offsets (platform tracks, running lines) use the line's
+// Kudari frame: positive = left when facing the Kudari direction, which
+// along the station sequence is the direction of increasing station
+// index — the same convention the file-derived layout already used.
+var NET = null;            // the live network (owned by the editor state)
+var nodeByStation = {};    // station index -> node id (placed stations)
+var netVer = 0;            // bumped on every network/layout change
+function refreshNet(){
+  nodeByStation = {};
+  if(!NET) return;
+  for(var nid in NET.nodes){ var n = NET.nodes[nid]; if(n.kind==='st') nodeByStation[n.s] = nid; }
+  for(var eid in NET.edges){
+    var E = NET.edges[eid], cum = [0];
+    for(var i=1;i<E.pts.length;i++) cum.push(cum[i-1] + havM(E.pts[i-1], E.pts[i]));
+    E.cum = cum; E.total = cum[cum.length-1];
+  }
+  adjVer = -1;
+}
+var adjCache = null, adjVer = -1;
+function adjacency(){
+  if(adjCache && adjVer===netVer) return adjCache;
+  var adj = {};
+  if(NET){
+    for(var eid in NET.edges){
+      var E = NET.edges[eid];
+      (adj[E.a] = adj[E.a] || []).push({e:eid, to:E.b});
+      (adj[E.b] = adj[E.b] || []).push({e:eid, to:E.a});
+    }
+  }
+  adjCache = adj; adjVer = netVer;
+  return adj;
+}
+function incidentEdges(nid){
+  return (adjacency()[nid] || []).map(function(x){ return x.e; });
+}
+// +1 when the edge's a->b direction is the Kudari direction (station
+// indices increase that way on both lines); platform stubs are drawn in
+// this frame so they land on the same side the trains use.
+function edgeFrame(E){
+  var a = NET.nodes[E.a], b = NET.nodes[E.b];
+  if(a && b && a.kind==='st' && b.kind==='st') return a.s < b.s ? 1 : -1;
+  return 1;
+}
+// Shortest path (fewest edges) between two nodes, as a list of steps
+// {e, from, to}; null when the nodes are not connected.
+function findPathEdges(nA, nB){
+  if(nA===nB) return [];
+  if(nA==null || nB==null) return null;
+  var adj = adjacency();
+  if(!adj[nA] || !adj[nB]) return null;
+  var prev = {}, q = [nA];
+  prev[nA] = null;
+  while(q.length){
+    var cur = q.shift();
+    if(cur===nB) break;
+    var lst = adj[cur] || [];
+    for(var i=0;i<lst.length;i++){
+      var nx = lst[i].to;
+      if(!(nx in prev)){ prev[nx] = {from:cur, e:lst[i].e}; q.push(nx); }
+    }
+  }
+  if(!(nB in prev)) return null;
+  var path = [], c = nB;
+  while(prev[c]){ path.push({e:prev[c].e, from:prev[c].from, to:c}); c = prev[c].from; }
+  path.reverse();
+  return path;
+}
+// Lightweight check (no geometry): can this train run at all?
+function trainRouteOk(tr){
+  var P = effPts(tr);
+  for(var i=0;i<P.length;i++){
+    if(nodeByStation[P[i].s]==null) return false;
+    if(i>0 && !findPathEdges(nodeByStation[P[i-1].s], nodeByStation[P[i].s])) return false;
+  }
+  return true;
+}
+// The train's route over the network: for every leg between consecutive
+// stops, search the graph and concatenate the edge geometry in travel
+// order. The lateral-offset profile puts the train on its assigned
+// platform track at each of its stops, on the main track through
+// stations it passes, and on the running line (or the centre, on
+// single-track edges) mid-leg; the height profile follows the stations
+// it passes. Cached per network version.
+function routeForTrain(tr){
+  if(tr._route && tr._routeVer===netVer) return tr._route;
+  var P = effPts(tr), dir = tr.d===0 ? 0 : 1;
+  var runBase = dir===0 ? RUN_HALF : -RUN_HALF;
+  function done(res){ tr._route = res; tr._routeVer = netVer; return res; }
+  var pts = [], cum = [0], stopDist = [], profD = [], profO = [], profED = [], profEV = [];
+  function profP(d, o){
+    if(profD.length && d < profD[profD.length-1]) d = profD[profD.length-1];
+    profD.push(d); profO.push(o);
+  }
+  function profE(d, e){
+    if(profED.length && d < profED[profED.length-1]) d = profED[profED.length-1];
+    profED.push(d); profEV.push(e);
+  }
+  var prevNode = null;
+  for(var i=0;i<P.length;i++){
+    var s = P[i].s, nid = nodeByStation[s];
+    if(nid==null) return done({ok:false, missing:s});
+    var node = NET.nodes[nid];
+    if(i===0){
+      pts.push([node.lat, node.lng]);
+      stopDist.push(0);
+      profP(0, platOffset(s, P[0].tk, dir));
+      profE(0, effElev(s));
+    } else {
+      var path = findPathEdges(prevNode, nid);
+      if(!path) return done({ok:false, from:P[i-1].s, to:s});
+      for(var pi=0; pi<path.length; pi++){
+        var step = path[pi], E = NET.edges[step.e];
+        var epts = (E.a===step.from) ? E.pts : E.pts.slice().reverse();
+        var dBefore = cum[cum.length-1];
+        for(var k=1;k<epts.length;k++){
+          var p = epts[k], last = pts[pts.length-1];
+          if(last && Math.abs(last[0]-p[0])<1e-9 && Math.abs(last[1]-p[1])<1e-9) continue;
+          pts.push([p[0], p[1]]);
+          cum.push(cum[cum.length-1] + havM(last, p));
+        }
+        var dAfter = cum[cum.length-1];
+        if(E.total>400) profP((dBefore+dAfter)/2, E.single ? 0 : runBase);
+        var toNode = NET.nodes[step.to];
+        if(step.to!==nid && toNode.kind==='st'){
+          var sb = pi>0 ? NET.edges[path[pi-1].e].single : false;
+          profP(dAfter, (sb || E.single) ? 0 : platOffset(toNode.s, null, dir));
+          profE(dAfter, effElev(toNode.s));
+        }
+      }
+      stopDist.push(cum[cum.length-1]);
+      profP(cum[cum.length-1], platOffset(s, P[i].tk, dir));
+      profE(cum[cum.length-1], effElev(s));
+    }
+    prevNode = nid;
+  }
+  if(P.length===1){ pts.push([pts[0][0], pts[0][1]]); cum.push(0); }
+  var vp = {pts:pts, cum:cum, total:cum[cum.length-1], stopDist:stopDist,
+    profD:profD, profO:profO, profED:profED, profEV:profEV, frameSign: dir===0 ? 1 : -1};
+  return done({ok:true, vp:vp});
+}
+// Build a network from the two OSM track paths (the default wiring):
+// one station node per station entry, one edge per inter-station
+// stretch, plus the connector between the two Nakasu-Kawabata entries
+// (6 on the Hakozaki side, 11 on the Airport side) — the Hakozaki
+// path's last point is itself a vertex of the main path.
+function buildNetFromChains(mp, mStI, hp, hStI){
+  var nodes = {}, edges = {}, nn = 0, ne = 0;
+  function addNode(s, p){ var id = 'n'+(nn++); nodes[id] = {id:id, kind:'st', s:s, lat:p[0], lng:p[1]}; return id; }
+  function addEdge(a, b, pts, single){ var id = 'e'+(ne++); edges[id] = {id:id, a:a, b:b, pts:pts.map(function(p){ return [p[0], p[1]]; }), single:!!single}; return id; }
+  function singleFor(sA, sB){
+    if(sA>=27 || sB>=27) return true;   // west of Chikuzen-Maebaru: single track
+    var A = BASE_LAYOUT[sA], B = BASE_LAYOUT[sB];
+    return (A && A.n<=1) || (B && B.n<=1);
+  }
+  var stNode = {}, s, i;
+  for(s=0;s<=6;s++) stNode[s] = addNode(s, hp[hStI[s]]);
+  for(s=7;s<=39;s++) stNode[s] = addNode(s, mp[mStI[s]]);
+  for(s=0;s<6;s++) addEdge(stNode[s], stNode[s+1], hp.slice(hStI[s], hStI[s+1]+1), singleFor(s, s+1));
+  for(s=7;s<39;s++) addEdge(stNode[s], stNode[s+1], mp.slice(mStI[s], mStI[s+1]+1), singleFor(s, s+1));
+  var tail = hp[hStI[6]], jIdx = -1;
+  for(i=0;i<mp.length;i++){ if(Math.abs(mp[i][0]-tail[0])<1e-9 && Math.abs(mp[i][1]-tail[1])<1e-9){ jIdx = i; break; } }
+  if(jIdx<0) jIdx = mStI[11];
+  var lo = Math.min(jIdx, mStI[11]), hi = Math.max(jIdx, mStI[11]);
+  addEdge(stNode[6], stNode[11], mp.slice(lo, hi+1), false);
+  return {nodes:nodes, edges:edges, nextN:nn, nextE:ne};
+}
+function buildDefaultNet(){
+  return buildNetFromChains(TRACKPATH.main.pts, TRACKPATH.main.stI, TRACKPATH.hako.pts, TRACKPATH.hako.stI);
+}
+// The drawn wiring: for every edge, its running lines (both sides, or
+// the centre line where the edge is single track) and viaduct deck
+// chunks; for every placed station, one line per platform track along
+// each incident edge's stub, at the track's configured offset.
 function buildWire(){
-  var feats=[], via=[];
-  [TRACKPATH.main, TRACKPATH.hako].forEach(function(P){
-    var keys=Object.keys(P.st).map(Number).sort(function(a,b){ return a-b; });
-    for(var i=0;i+1<keys.length;i++){
-      var sA=keys[i], sB=keys[i+1], dA=P.st[sA], dB=P.st[sB];
-      var zone=zoneOf(ST_ELEV[sA], ST_ELEV[sB]);
-      var offs = isSingleLeg(sA, sB) ? [0] : [RUN_HALF, -RUN_HALF];
-      offs.forEach(function(off){
-        feats.push({type:'Feature', properties:{p:0, z:zone}, geometry:{type:'LineString', coordinates:wireSeg(P, dA, dB, off)}});
-      });
-      // Viaduct deck, in ~60 m chunks that follow the height profile.
-      var n=Math.max(1, Math.ceil((dB-dA)/60));
-      for(var j=0;j<n;j++){
-        var x0=dA+(dB-dA)*j/n, x1=dA+(dB-dA)*(j+1)/n;
-        var e=(profAt(P.elevD, P.elevV, x0)+profAt(P.elevD, P.elevV, x1))/2;
-        if(e<1.5) continue;
-        var ring=wireSeg(P, x0, x1, 3.7).concat(wireSeg(P, x0, x1, -3.7).reverse());
-        ring.push(ring[0]);
-        via.push({type:'Feature', properties:{h:+(e-0.6).toFixed(2)}, geometry:{type:'Polygon', coordinates:[ring]}});
+  var feats = [], via = [];
+  if(!NET) return {feats:feats, via:via};
+  for(var eid in NET.edges){
+    var E = NET.edges[eid];
+    var aN = NET.nodes[E.a], bN = NET.nodes[E.b];
+    if(!aN || !bN) continue;
+    var eA = aN.kind==='st' ? effElev(aN.s) : (bN.kind==='st' ? effElev(bN.s) : 0);
+    var eB = bN.kind==='st' ? effElev(bN.s) : (aN.kind==='st' ? effElev(aN.s) : 0);
+    var zone = zoneOf(eA, eB);
+    var offs = E.single ? [0] : [RUN_HALF, -RUN_HALF];
+    for(var oi=0; oi<offs.length; oi++){
+      feats.push({type:'Feature', properties:{p:0, z:zone}, geometry:{type:'LineString', coordinates:wireSeg(E, 0, E.total, offs[oi])}});
+    }
+    // Viaduct deck, in ~60 m chunks that follow the height profile.
+    var n = Math.max(1, Math.ceil(E.total/60));
+    for(var j=0;j<n;j++){
+      var x0 = E.total*j/n, x1 = E.total*(j+1)/n;
+      var e = (profAt([0, E.total||1], [eA, eB], x0) + profAt([0, E.total||1], [eA, eB], x1))/2;
+      if(e<1.5) continue;
+      var ring = wireSeg(E, x0, x1, 3.7).concat(wireSeg(E, x0, x1, -3.7).reverse());
+      ring.push(ring[0]);
+      via.push({type:'Feature', properties:{h:+(e-0.6).toFixed(2)}, geometry:{type:'Polygon', coordinates:[ring]}});
+    }
+  }
+  for(var nid in NET.nodes){
+    var N = NET.nodes[nid];
+    if(N.kind!=='st') continue;
+    var tracks = effTracks(N.s), inc = incidentEdges(nid), zoneS = zoneOf(effElev(N.s), effElev(N.s));
+    for(var ti=0; ti<tracks.length; ti++){
+      for(var ii=0; ii<inc.length; ii++){
+        var E2 = NET.edges[inc[ii]], L = Math.min(75, E2.total);
+        if(L<=0) continue;
+        var dA = (E2.a===nid) ? 0 : E2.total-L, dB = (E2.a===nid) ? L : E2.total;
+        feats.push({type:'Feature', properties:{p:1, z:zoneS}, geometry:{type:'LineString', coordinates:wireSeg(E2, dA, dB, tracks[ti].off*edgeFrame(E2))}});
       }
     }
-    keys.forEach(function(s){
-      var L=ST_LAYOUT[s]; if(!L) return;
-      var dC=P.st[s], zone=zoneOf(ST_ELEV[s], ST_ELEV[s]);
-      for(var tk in L.off){
-        feats.push({type:'Feature', properties:{p:1, z:zone}, geometry:{type:'LineString', coordinates:wireSeg(P, Math.max(0, dC-75), Math.min(P.total, dC+75), L.off[tk])}});
-      }
-    });
-  });
+  }
   return {feats:feats, via:via};
 }
-// Station dots sit on the track path itself (the exact point trains
-// stop at), not on the separate GEO_ST coordinates.
+// A placed station's position is its node position — the exact point
+// trains stop at. Unplaced stations return null.
 function stCoord(s){
-  var P = s<=6 ? TRACKPATH.hako : TRACKPATH.main;
-  var pt = P.pts[P.stI[s]];
-  return [pt[1], pt[0]];
+  var nid = nodeByStation[s];
+  if(nid==null || !NET) return null;
+  var n = NET.nodes[nid];
+  return [n.lng, n.lat];
 }
-function slicePath(P, kA, kB){
-  var iA=P.stI[kA], iB=P.stI[kB];
-  if(iA==null || iB==null) return [];
-  if(iA<=iB) return P.pts.slice(iA, iB+1);
-  var r=P.pts.slice(iB, iA+1); r.reverse(); return r;
+function stationDotFeatures(){
+  var out = [];
+  TRAINDATA.stations.forEach(function(nm, i){
+    var c = stCoord(i);
+    if(c) out.push({type:'Feature', properties:{}, geometry:{type:'Point', coordinates:c}});
+  });
+  return out;
 }
-// Station index -> {path, key}. 中洲川端 exists twice (6 on the Hakozaki
-// side, 11 on the Airport side); which one a leg means depends on the
-// station at the other end of the leg.
-function nodeNorm(idx, other){
-  if(idx===6 && other>=7) return {P:TRACKPATH.main, k:11};
-  if(idx===11 && other<=5) return {P:TRACKPATH.hako, k:6};
-  if(idx<=6) return {P:TRACKPATH.hako, k:idx};
-  return {P:TRACKPATH.main, k:idx};
-}
-function legPts(sA, sB){
-  var na=nodeNorm(sA, sB), nb=nodeNorm(sB, sA);
-  if(na.P===nb.P) return slicePath(na.P, na.k, nb.k);
-  var jA = na.P===TRACKPATH.hako ? 6 : 11;
-  var jB = nb.P===TRACKPATH.hako ? 6 : 11;
-  return slicePath(na.P, na.k, jA).concat(slicePath(nb.P, jB, nb.k).slice(1));
-}
-function vpath(tr){
-  if(tr._vp) return tr._vp;
-  var P = effPts(tr), pts = [], jointIdx = [0];
-  for(var i=0;i+1<P.length;i++){
-    var leg = legPts(P[i].s, P[i+1].s);
-    if(leg.length<2) leg = [STC[P[i].s], STC[P[i+1].s]]; // fallback: straight
-    if(i===0) pts = leg.slice(); else pts = pts.concat(leg.slice(1));
-    jointIdx.push(pts.length-1);
-  }
-  if(P.length===1){ pts = [STC[P[0].s], STC[P[0].s]]; jointIdx = [0, 0]; }
-  var cum=[0];
-  for(var j=1;j<pts.length;j++) cum.push(cum[j-1]+havM(pts[j-1], pts[j]));
-  var stopDist = jointIdx.map(function(ix){ return cum[ix]; });
-  // Lateral-offset profile (which track the train is on, as a function
-  // of distance along its path) and height profile. At each stop the
-  // offset is the file's 番線 for this train at that station; it holds
-  // through the station throat (~150 m), then eases to the running line
-  // (up/down, or the centre on single-track legs) by the leg's midpoint.
-  var dir = tr.d===0 ? 0 : 1;
-  var runBase = dir===0 ? RUN_HALF : -RUN_HALF;
-  var profD=[0], profO=[platOffset(P[0].s, P[0].tk, dir)], profED=[0], profEV=[ST_ELEV[P[0].s]];
-  for(var i2=0;i2+1<P.length;i2++){
-    var dA=stopDist[i2], dB=stopDist[i2+1], legLen=dB-dA;
-    var offB=platOffset(P[i2+1].s, P[i2+1].tk, dir);
-    if(legLen>1){
-      var th=Math.min(150, legLen*0.3);
-      profD.push(dA+th); profO.push(profO[profO.length-1]);
-      profD.push((dA+dB)/2); profO.push(isSingleLeg(P[i2].s, P[i2+1].s) ? 0 : runBase);
-      profD.push(dB-th); profO.push(offB);
-    }
-    profD.push(dB); profO.push(offB);
-    profED.push(dB); profEV.push(ST_ELEV[P[i2+1].s]);
-  }
-  tr._vp = {pts:pts, cum:cum, total:cum[cum.length-1], stopDist:stopDist,
-    profD:profD, profO:profO, profED:profED, profEV:profEV, frameSign: dir===0 ? 1 : -1};
-  return tr._vp;
-}
-// Point + unit tangent (east/north metres) at distance D along a vpath.
+// Point + unit tangent (east/north metres) at distance D along a route.
 function pathPoint(vp, D){
   var pts=vp.pts, cum=vp.cum, total=vp.total;
   if(pts.length<2 || total<=0){ var p0=pts[0]||[33.59,130.4]; return {lat:p0[0], lng:p0[1], tx:1, ty:0}; }
@@ -1405,7 +1545,9 @@ function easeLeg(f, haltStart, haltEnd){
 function trainState(tr, T){
   var P = effPts(tr), n = P.length;
   if(T < P[0].a || T > P[n-1].a) return null;
-  var vp = vpath(tr);
+  var R = routeForTrain(tr);
+  if(!R.ok) return null;
+  var vp = R.vp;
   var len = carsFor(tr)*CAR_PITCH - CAR_GAP;
   for(var i=0;i<n;i++){
     var p = P[i];
@@ -1457,12 +1599,14 @@ function addTrainLayers(){
   map.addLayer({id:'wire-g', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'g']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
   map.addLayer({id:'wire-e', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'e']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
   map.addLayer({id:'wire-plat', type:'line', source:'wire-src', filter:['==',['get','p'],1], minzoom:13, layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#7c8a99','line-width':1.7,'line-opacity':0.95}});
-  map.addSource('st-src', {type:'geojson', data:{type:'FeatureCollection', features: TRAINDATA.stations.map(function(nm,i){ return {type:'Feature', properties:{}, geometry:{type:'Point', coordinates:stCoord(i)}}; })}});
+  map.addSource('st-src', {type:'geojson', data:{type:'FeatureCollection', features:stationDotFeatures()}});
   map.addLayer({id:'st-dot', type:'circle', source:'st-src', paint:{'circle-radius':3.2,'circle-color':'#ffffff','circle-stroke-color':'#334155','circle-stroke-width':1.6}});
   MAJOR_ST.forEach(function(nm){
     var si = TRAINDATA.stations.indexOf(nm); if(si<0) return;
     var el = document.createElement('div'); el.className='stlabel'; el.textContent=nm;
-    var mk = new maplibregl.Marker({element:el, anchor:'bottom'}).setLngLat(stCoord(si)).addTo(map);
+    var mc = stCoord(si);
+    var mk = new maplibregl.Marker({element:el, anchor:'bottom'}).setLngLat(mc || [130.4, 33.59]).addTo(map);
+    if(!mc) el.style.display='none';
     majorMarkers.push({s:si, mk:mk});
   });
   // Cars: one geographic polygon per car (20 m long at any zoom). In 2D
@@ -1622,7 +1766,10 @@ function updateTrains(){
   if(now - lastHudAt > 400){
     lastHudAt = now;
     var c = $('trainCount');
-    if(c) c.textContent = '走行中 ' + seen.size + '本（下り' + dn + '・上り' + up + '） · ' + curDiaName + 'ダイヤ';
+    if(c){
+      var ns = netStatus(), cant = ns.diaCount - ns.routable;
+      c.textContent = '走行中 ' + seen.size + '本（下り' + dn + '・上り' + up + '） · ' + curDiaName + 'ダイヤ' + (cant>0 ? ' · 配線未完成で走行できない列車 ' + cant + '本' : '');
+    }
   }
   if(selTrain && now - lastDetailAt > 600){
     lastDetailAt = now;
@@ -1634,6 +1781,11 @@ function updateTrains(){
 function destName(tr){ var P=effPts(tr); return stName(P[P.length-1].s); }
 function orgName(tr){ var P=effPts(tr); return stName(P[0].s); }
 function posText(tr){
+  var R = routeForTrain(tr);
+  if(!R.ok){
+    if(R.missing!=null) return '配線が未完成のため走行できません（' + stName(R.missing) + ' が未配置）';
+    return '配線が未完成のため走行できません（' + stName(R.from) + ' → ' + stName(R.to) + ' の進路がつながっていません）';
+  }
   var pos = posNow(tr);
   if(!pos){
     var P = effPts(tr);
@@ -1703,7 +1855,7 @@ function openTimetable(tr){
     h += '<tr' + cls + '><td class="st">' + escHtml(stName(r.s)) + '</td><td>' + escHtml(trackName(r.s, r.tk)) + '</td><td>' + av + '</td><td>' + dv + '</td></tr>';
   });
   h += '</table>';
-  h += '<p class="tt-note">※ ダイヤファイルの時刻は分単位です。着・発の区別がない駅（地下鉄のほとんどの駅と筑肥線の全駅）は、表示時刻の15秒前に到着し15秒後に出発するものとして、秒単位で走行・表示しています（テスト仕様）。着・発が分かれている駅はファイルの時刻どおりです。地図上の列車はファイルの番線データにしたがって各駅でその番線の線路に入り、3D表示では地下区間は地表の下、高架区間は高架の上を走ります（高さは目安）。</p>';
+  h += '<p class="tt-note">※ ダイヤファイルの時刻は分単位です。着・発の区別がない駅（地下鉄のほとんどの駅と筑肥線の全駅）は、表示時刻の15秒前に到着し15秒後に出発するものとして、秒単位で走行・表示しています（テスト仕様）。着・発が分かれている駅はファイルの時刻どおりです。地図上の列車は、線路エディタで敷いた配線の上を進路を計算して走り、各駅ではファイルの番線データと番線設定にしたがってその番線の線路に入ります。3D表示では地下区間は地表の下、高架区間は高架の上を走ります（高さは目安）。</p>';
   $('ttBody').innerHTML = h;
   $('ttSheet').classList.remove('hide');
   var nr = $('ttBody').querySelector('tr.nowrow');
@@ -1760,40 +1912,39 @@ function trainLoop(){
 }
 
 // ================= Track editor =================
-// The auto-generated wiring was only a best guess from the file, so the
-// user can lay the track themselves: drag the centre-line vertices (the
-// big dots are the stations' stopping points), set each station's height,
-// and set every platform track's name and lateral offset. Edits apply to
-// the wiring, the station dots and the running trains immediately. The
-// whole layout exports to / imports from a JSON file
-// (format: 'fukuchika-track-layout') that the Fukuchika Navi app can
-// consume, and it is embedded into the standalone download as well.
-var BASE_LAYOUT = ST_LAYOUT;   // the file-derived layout, before edits
-var ORIG = {
-  mainPts: TRACKPATH.main.pts.map(function(p){ return [p[0], p[1]]; }),
-  mainStI: Object.assign({}, TRACKPATH.main.stI),
-  hakoPts: TRACKPATH.hako.pts.map(function(p){ return [p[0], p[1]]; }),
-  hakoStI: Object.assign({}, TRACKPATH.hako.stI),
-  elev: ST_ELEV.slice()
-};
+// The wiring is laid by hand on a network model: draw track edges
+// between stations and junctions ("線路を敷く"), place stations onto
+// the track ("駅を置く" — the edge is split and the station becomes a
+// node trains must route through), and set each station's platform
+// tracks ("番線": name + lateral offset, draggable on the map). Trains
+// compute their route over this network for every leg, so an
+// unplaced station or a missing stretch means the train cannot run —
+// the status section counts how many trains of the current dia can.
+// The whole layout exports to / imports from a JSON file
+// (format: 'fukuchika-track-layout', version 2; version 1 files still
+// load) that the Fukuchika Navi app can consume, and it is embedded
+// into the standalone download as well.
+var BASE_LAYOUT = ST_LAYOUT;   // the file-derived platform layout, before edits
+var ORIG = { elev: ST_ELEV.slice() };
 function edFresh(){
   return {
-    paths: {
-      main: { pts: TRACKPATH.main.pts.map(function(p){ return [p[0], p[1]]; }), stI: Object.assign({}, TRACKPATH.main.stI) },
-      hako: { pts: TRACKPATH.hako.pts.map(function(p){ return [p[0], p[1]]; }), stI: Object.assign({}, TRACKPATH.hako.stI) }
-    },
+    net: buildDefaultNet(),
     elev: {},      // station index -> height in metres (edited only)
     stations: {}   // station index -> {tracks:[{name,off,siding,del}], mainK, mainN} (edited only)
   };
 }
 var ED = edFresh();
+NET = ED.net;
+refreshNet();
 var edOpen = false;
 var edTool = 'move';
 var edSelStation = 19;
+var edSelEdge = null;
 var edOnMap = false;
 var edHandlersOn = false;
 var edDrag = null;
 var edDownPos = null;
+var edStroke = null;       // {pts:[[lat,lng],...], startNode, endNode} while drawing
 
 function stationCfg(s){
   if(ED.stations[s]) return ED.stations[s];
@@ -1828,39 +1979,53 @@ function computeLayout(){
     return {off:off, main:[cfg.mainK, cfg.mainN], n:n};
   });
 }
-function refreshPath(P){
-  var cum = [0];
-  for(var i=1;i<P.pts.length;i++) cum.push(cum[i-1] + havM(P.pts[i-1], P.pts[i]));
-  P.cum = cum; P.total = cum[cum.length-1];
-  P.st = {};
-  for(var k in P.stI) P.st[k] = cum[P.stI[k]];
-}
 function applyLayout(){
-  ['main','hako'].forEach(function(k){
-    var P = TRACKPATH[k], E = ED.paths[k];
-    P.pts = E.pts.map(function(p){ return [p[0], p[1]]; });
-    P.stI = {};
-    for(var s in E.stI) P.stI[s] = E.stI[s];
-    refreshPath(P);
-  });
-  for(var es in ED.elev) ST_ELEV[+es] = ED.elev[es];
+  NET = ED.net;
+  netVer++;
+  refreshNet();
+  for(var i=0;i<ST_ELEV.length;i++) ST_ELEV[i] = ED.elev[i]!=null ? ED.elev[i] : ORIG.elev[i];
   ST_LAYOUT = computeLayout();
-  buildElevProfiles();
-  for(var dn in TRAINDATA.dias){
-    var arr = TRAINDATA.dias[dn];
-    for(var i=0;i<arr.length;i++) arr[i]._vp = null;
-  }
+  netStatusCache = null;
   if(map && trainsOnMap){
     try{
       var wire = buildWire();
       map.getSource('wire-src').setData({type:'FeatureCollection', features:wire.feats});
       map.getSource('viaduct-src').setData({type:'FeatureCollection', features:wire.via});
-      map.getSource('st-src').setData({type:'FeatureCollection', features: TRAINDATA.stations.map(function(nm, i){ return {type:'Feature', properties:{}, geometry:{type:'Point', coordinates:stCoord(i)}}; })});
+      map.getSource('st-src').setData({type:'FeatureCollection', features:stationDotFeatures()});
     }catch(e){}
-    majorMarkers.forEach(function(m){ try{ m.mk.setLngLat(stCoord(m.s)); }catch(e){} });
+    majorMarkers.forEach(function(m){
+      var c = stCoord(m.s);
+      try{
+        if(c){ m.mk.getElement().style.display = ''; m.mk.setLngLat(c); }
+        else m.mk.getElement().style.display = 'none';
+      }catch(e){}
+    });
   }
   lastCarKey = '';
+  if(edOpen){ refreshEdSource(); renderNetStatus(); }
   updateTrains();
+}
+// ---------- Network status ----------
+var netStatusCache = null;
+function netStatus(){
+  var key = netVer + '|' + curDiaName;
+  if(netStatusCache && netStatusCache.key===key) return netStatusCache.st;
+  var placed = 0, unplaced = [];
+  TRAINDATA.stations.forEach(function(nm, s){ if(nodeByStation[s]!=null) placed++; else unplaced.push(nm); });
+  var routable = 0;
+  for(var i=0;i<diaTrains.length;i++) if(trainRouteOk(diaTrains[i])) routable++;
+  var st = {placed:placed, unplaced:unplaced, routable:routable, diaCount:diaTrains.length};
+  netStatusCache = {key:key, st:st};
+  return st;
+}
+function renderNetStatus(){
+  var el = $('edNetStatus'); if(!el) return;
+  var ns = netStatus();
+  var h = '配置済みの駅： <b>' + ns.placed + ' / 40</b>';
+  if(ns.unplaced.length) h += '<br>未配置： ' + ns.unplaced.slice(0, 6).map(escHtml).join('、') + (ns.unplaced.length>6 ? ' ほか' + (ns.unplaced.length-6) + '駅' : '');
+  h += '<br>現在のダイヤ（' + escHtml(curDiaName) + '）で走行できる列車： <b>' + ns.routable + ' / ' + ns.diaCount + ' 本</b>';
+  if(ns.routable<ns.diaCount) h += '<br>駅が未配置、または区間がつながっていない列車は走行できません。線路を敷いて駅を配置すると、その列車も走り出します。';
+  el.innerHTML = h;
 }
 // ---------- Layout file (export / import) ----------
 function currentLayout(){
@@ -1880,31 +2045,50 @@ function currentLayout(){
     elevOut[s] = elev;
     stOut[s] = { name: nm, elev: elev, tracks: tracks, mainDown: cfg ? cfg.mainK : base.main[0], mainUp: cfg ? cfg.mainN : base.main[1] };
   });
+  var nodesOut = [], edgesOut = [];
+  if(ED.net){
+    for(var nid in ED.net.nodes){ var nd = ED.net.nodes[nid]; nodesOut.push({id:nid, kind:nd.kind, station:(nd.kind==='st' ? nd.s : null), lat:nd.lat, lng:nd.lng}); }
+    for(var eid in ED.net.edges){ var eg = ED.net.edges[eid]; edgesOut.push({id:eid, a:eg.a, b:eg.b, single:!!eg.single, pts:eg.pts}); }
+  }
   return {
     format: 'fukuchika-track-layout',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'pts は [緯度, 経度] の配列。stI は駅インデックス→その駅の停車位置の頂点インデックス。tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
     stationNames: TRAINDATA.stations.slice(),
-    paths: {
-      main: { pts: ED.paths.main.pts, stI: ED.paths.main.stI },
-      hako: { pts: ED.paths.hako.pts, stI: ED.paths.hako.stI }
-    },
+    network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
     stations: stOut
   };
 }
 window.__currentLayout = currentLayout;
 function loadLayoutData(L){
-  if(!L || L.format!=='fukuchika-track-layout' || !L.paths) return false;
+  if(!L || L.format!=='fukuchika-track-layout') return false;
   try{
-    ['main','hako'].forEach(function(k){
-      var P = L.paths[k];
-      if(!P || !P.pts || !P.stI) throw new Error('bad path');
-      var stI = {};
-      for(var s in P.stI) stI[s] = +P.stI[s];
-      ED.paths[k] = { pts: P.pts.map(function(p){ return [+p[0], +p[1]]; }), stI: stI };
-    });
+    var net = null;
+    if(L.network && L.network.nodes && L.network.edges){
+      net = {nodes:{}, edges:{}, nextN:0, nextE:0};
+      L.network.nodes.forEach(function(n){
+        if(!n || !n.id || n.lat==null || n.lng==null) return;
+        net.nodes[n.id] = {id:n.id, kind:(n.kind==='st' ? 'st' : 'j'), s:(n.kind==='st' ? +n.station : null), lat:+n.lat, lng:+n.lng};
+        var mm = String(n.id).match(/(\d+)$/); if(mm) net.nextN = Math.max(net.nextN, +mm[1]+1);
+      });
+      L.network.edges.forEach(function(e){
+        if(!e || !e.id || !net.nodes[e.a] || !net.nodes[e.b] || !e.pts || !e.pts.length) return;
+        net.edges[e.id] = {id:e.id, a:e.a, b:e.b, single:!!e.single, pts:e.pts.map(function(p){ return [+p[0], +p[1]]; })};
+        var mm = String(e.id).match(/(\d+)$/); if(mm) net.nextE = Math.max(net.nextE, +mm[1]+1);
+      });
+      // Invariant: edge endpoints sit exactly on their nodes.
+      for(var eid in net.edges){
+        var E = net.edges[eid], na = net.nodes[E.a], nb = net.nodes[E.b];
+        E.pts[0] = [na.lat, na.lng];
+        E.pts[E.pts.length-1] = [nb.lat, nb.lng];
+      }
+    } else if(L.paths && L.paths.main && L.paths.hako){
+      // Version 1: rebuild the network from the edited chain geometry.
+      net = buildNetFromChains(L.paths.main.pts, L.paths.main.stI, L.paths.hako.pts, L.paths.hako.stI);
+    } else return false;
+    ED.net = net;
     ED.elev = {}; ED.stations = {};
     if(L.stations){
       for(var s2 in L.stations){
@@ -1918,6 +2102,7 @@ function loadLayoutData(L){
       }
     }
     if(L.stationElev) for(var s3 in L.stationElev){ if(ED.elev[s3]==null) ED.elev[s3] = +L.stationElev[s3]; }
+    edSelEdge = null; edStroke = null;
     return true;
   }catch(e){ return false; }
 }
@@ -1938,7 +2123,7 @@ function importLayoutFile(file){
     try{
       var L = JSON.parse(r.result);
       if(loadLayoutData(L)){
-        applyLayout(); refreshEdSource(); renderStationBody();
+        applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody();
         edMsg('レイアウトを読み込みました');
         showToast('レイアウトを読み込みました');
       } else {
@@ -1949,30 +2134,216 @@ function importLayoutFile(file){
   r.readAsText(file);
 }
 function resetLayout(){
-  ED = {
-    paths: {
-      main: { pts: ORIG.mainPts.map(function(p){ return [p[0], p[1]]; }), stI: Object.assign({}, ORIG.mainStI) },
-      hako: { pts: ORIG.hakoPts.map(function(p){ return [p[0], p[1]]; }), stI: Object.assign({}, ORIG.hakoStI) }
-    },
-    elev: {}, stations: {}
-  };
-  for(var i=0;i<ST_ELEV.length;i++) ST_ELEV[i] = ORIG.elev[i];
-  applyLayout(); refreshEdSource(); renderStationBody();
-  edMsg('標準の線路・駅・番線に戻しました');
-  showToast('標準のレイアウトに戻しました');
+  ED = edFresh();
+  NET = ED.net;
+  edSelEdge = null; edStroke = null;
+  applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody();
+  edMsg('標準の配線・駅・番線に戻しました');
+  showToast('標準の配線に戻しました');
+}
+// ---------- Network editing primitives ----------
+function addJunction(p){
+  var id = 'n' + (ED.net.nextN++);
+  ED.net.nodes[id] = {id:id, kind:'j', s:null, lat:p[0], lng:p[1]};
+  return id;
+}
+function addNetEdge(a, b, pts, single){
+  var id = 'e' + (ED.net.nextE++);
+  ED.net.edges[id] = {id:id, a:a, b:b, pts:pts.map(function(p){ return [p[0], p[1]]; }), single:!!single};
+  return id;
+}
+function syncEdgeEnds(nid){
+  var N = ED.net.nodes[nid]; if(!N) return;
+  incidentEdges(nid).forEach(function(eid){
+    var E = ED.net.edges[eid]; if(!E) return;
+    if(E.a===nid) E.pts[0] = [N.lat, N.lng];
+    if(E.b===nid) E.pts[E.pts.length-1] = [N.lat, N.lng];
+  });
+}
+// Remove a node; with exactly two incident edges they are merged into
+// one (the node's point stays as a shape vertex, so geometry survives).
+function removeNodeGeneric(nid){
+  var inc = incidentEdges(nid);
+  if(inc.length===1){
+    delete ED.net.edges[inc[0]];
+  } else if(inc.length===2){
+    var e1 = ED.net.edges[inc[0]], e2 = ED.net.edges[inc[1]];
+    var o1 = e1.a===nid ? e1.b : e1.a, o2 = e2.a===nid ? e2.b : e2.a;
+    if(e1 && e2 && o1!==o2){
+      var p1 = (e1.b===nid) ? e1.pts : e1.pts.slice().reverse();   // o1 -> node
+      var p2 = (e2.a===nid) ? e2.pts : e2.pts.slice().reverse();   // node -> o2
+      addNetEdge(o1, o2, p1.concat(p2.slice(1)), e1.single && e2.single);
+    }
+    delete ED.net.edges[inc[0]]; delete ED.net.edges[inc[1]];
+  } else {
+    inc.forEach(function(eid){ delete ED.net.edges[eid]; });
+  }
+  delete ED.net.nodes[nid];
+}
+function removeStationNode(s){
+  var nid = nodeByStation[s];
+  if(nid==null) return;
+  removeNodeGeneric(nid);
+}
+// Nearest point on any edge to a lat/lng (metre projection).
+function nearestEdgePoint(ll){
+  if(!ED.net) return null;
+  var kx = 111320*Math.cos(ll[0]*Math.PI/180), ky = 111320;
+  var px = ll[1]*kx, py = ll[0]*ky, best = null;
+  for(var eid in ED.net.edges){
+    var pts = ED.net.edges[eid].pts;
+    for(var i=0;i+1<pts.length;i++){
+      var ax = pts[i][1]*kx, ay = pts[i][0]*ky, bx = pts[i+1][1]*kx, by = pts[i+1][0]*ky;
+      var dx = bx-ax, dy = by-ay, L2 = dx*dx + dy*dy || 1;
+      var t = ((px-ax)*dx + (py-ay)*dy)/L2; t = Math.max(0, Math.min(1, t));
+      var qx = ax+dx*t, qy = ay+dy*t, d = Math.sqrt((px-qx)*(px-qx) + (py-qy)*(py-qy));
+      if(!best || d<best.d) best = {e:eid, i:i, d:d, pt:[+(qy/ky).toFixed(6), +(qx/kx).toFixed(6)]};
+    }
+  }
+  return best;
+}
+// Place (or move) the selected station onto the nearest track point:
+// the edge is split there and the station becomes a node on it.
+function placeStationAt(ll){
+  var s = edSelStation;
+  var best = nearestEdgePoint(ll);
+  if(!best || best.d>60){ showToast('線路の近くをタップしてください'); return; }
+  var cur = nodeByStation[s];
+  if(cur!=null){
+    var E0 = ED.net.edges[best.e];
+    if(E0 && (E0.a===cur || E0.b===cur)){
+      var N0 = ED.net.nodes[cur];
+      N0.lat = best.pt[0]; N0.lng = best.pt[1];
+      syncEdgeEnds(cur);
+      applyLayout(); refreshEdSource();
+      showToast(TRAINDATA.stations[s] + ' の位置を調整しました');
+      return;
+    }
+    removeStationNode(s);
+    best = nearestEdgePoint(ll);
+    if(!best){ showToast('配置できませんでした'); return; }
+  }
+  var E = ED.net.edges[best.e];
+  var left = E.pts.slice(0, best.i+1).concat([best.pt]);
+  var right = [best.pt].concat(E.pts.slice(best.i+1));
+  var nid = 'n' + (ED.net.nextN++);
+  ED.net.nodes[nid] = {id:nid, kind:'st', s:s, lat:best.pt[0], lng:best.pt[1]};
+  addNetEdge(E.a, nid, left, E.single);
+  addNetEdge(nid, E.b, right, E.single);
+  delete ED.net.edges[best.e];
+  if(edSelEdge===best.e) edSelEdge = null;
+  applyLayout(); refreshEdSource(); renderStationBody(); renderNetStatus();
+  showToast(TRAINDATA.stations[s] + ' を配置しました');
+}
+// Unit tangent (east/north) at a station, in the line's Kudari frame.
+function stationTangent(s){
+  var nid = nodeByStation[s];
+  if(nid==null || !ED.net) return null;
+  var inc = incidentEdges(nid);
+  if(!inc.length) return null;
+  var E = ED.net.edges[inc[0]];
+  if(!E || !E.cum || E.total<=0) return null;
+  var d = (E.a===nid) ? Math.min(20, E.total) : Math.max(0, E.total - Math.min(20, E.total));
+  var pp = rawPathPoint(E, d), f = edgeFrame(E);
+  return [pp.tx*f, pp.ty*f];
+}
+// ---------- Drawing a new stretch of track ----------
+function snapNode(pt, maxPx){
+  if(!map || !ED.net) return null;
+  var best = null, bd = maxPx;
+  for(var nid in ED.net.nodes){
+    var n = ED.net.nodes[nid], pr = map.project([n.lng, n.lat]);
+    var d = Math.hypot(pr.x-pt.x, pr.y-pt.y);
+    if(d<bd){ bd = d; best = nid; }
+  }
+  return best;
+}
+function nodeLabel(nid){
+  var n = ED.net.nodes[nid];
+  if(!n) return '地点';
+  return n.kind==='st' ? TRAINDATA.stations[n.s] + '駅' : '分岐点';
+}
+function drawClick(e, ll){
+  var snap = snapNode(e.point, 30);
+  if(!edStroke){
+    edStroke = {pts:[], startNode:snap, endNode:null};
+    if(snap){
+      var n = ED.net.nodes[snap];
+      edStroke.pts = [[n.lat, n.lng]];
+      showToast(nodeLabel(snap) + 'から線路を引きます');
+    } else {
+      edStroke.pts = [ll];
+      showToast('新しい分岐点から線路を引きます');
+    }
+  } else {
+    if(snap && snap!==edStroke.startNode){ edStroke.endNode = snap; finishStroke(); return; }
+    if(snap && snap===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
+    var last = edStroke.pts[edStroke.pts.length-1];
+    if(havM(last, ll)<2) return;
+    edStroke.pts.push(ll);
+  }
+  refreshEdSource(); updateDrawUI();
+}
+function finishStroke(){
+  if(!edStroke) return;
+  if(edStroke.pts.length<2){ showToast('線路には頂点が2つ以上必要です'); return; }
+  var ep = edStroke.pts.map(function(p){ return [p[0], p[1]]; });
+  var a = edStroke.startNode || addJunction(ep[0]);
+  var na = ED.net.nodes[a];
+  ep[0] = [na.lat, na.lng];
+  var b = edStroke.endNode;
+  if(b){ var nb = ED.net.nodes[b]; ep.push([nb.lat, nb.lng]); }
+  else b = addJunction(ep[ep.length-1]);
+  if(a===b){ showToast('始点と終点が同じため、線路にできませんでした'); cancelStroke(); return; }
+  addNetEdge(a, b, ep, false);
+  edStroke = null;
+  applyLayout(); refreshEdSource(); updateDrawUI();
+  showToast('線路を敷きました。続けて次の線路も引けます');
+}
+function cancelStroke(){
+  edStroke = null;
+  refreshEdSource(); updateDrawUI();
+}
+function updateDrawUI(){
+  var bar = $('edDrawBar');
+  if(bar) bar.classList.toggle('hide', edTool!=='draw');
+  var info = $('edDrawInfo');
+  if(info) info.textContent = edStroke
+    ? '頂点 ' + edStroke.pts.length + ' 点を打っています。終点で駅・分岐点をタップするか、「線路を確定」を押してください。'
+    : '地図をタップして頂点を打っていきます。駅・分岐点の近くでタップすると、そこへ接続します。';
 }
 // ---------- Editor map layers & interaction ----------
 function edFeatures(){
   var feats = [];
-  ['main','hako'].forEach(function(k){
-    var E = ED.paths[k];
-    feats.push({type:'Feature', properties:{kind:'line', path:k}, geometry:{type:'LineString', coordinates: E.pts.map(function(p){ return [p[1], p[0]]; })}});
-    E.pts.forEach(function(p, i){ feats.push({type:'Feature', properties:{kind:'v', path:k, idx:i}, geometry:{type:'Point', coordinates:[p[1], p[0]]}}); });
-    for(var s in E.stI){
-      var p = E.pts[E.stI[s]];
-      if(p) feats.push({type:'Feature', properties:{kind:'st', path:k, idx:E.stI[s], s:+s}, geometry:{type:'Point', coordinates:[p[1], p[0]]}});
+  if(!ED.net) return feats;
+  for(var eid in ED.net.edges){
+    var E = ED.net.edges[eid];
+    feats.push({type:'Feature', properties:{kind:'e', id:eid, sel:(eid===edSelEdge ? 1 : 0)}, geometry:{type:'LineString', coordinates: E.pts.map(function(p){ return [p[1], p[0]]; })}});
+    for(var i=1;i+1<E.pts.length;i++) feats.push({type:'Feature', properties:{kind:'v', e:eid, idx:i}, geometry:{type:'Point', coordinates:[E.pts[i][1], E.pts[i][0]]}});
+  }
+  for(var nid in ED.net.nodes){
+    var N = ED.net.nodes[nid];
+    if(N.kind==='st') feats.push({type:'Feature', properties:{kind:'st', s:N.s, sel:(N.s===edSelStation ? 1 : 0)}, geometry:{type:'Point', coordinates:[N.lng, N.lat]}});
+    else feats.push({type:'Feature', properties:{kind:'j', id:nid}, geometry:{type:'Point', coordinates:[N.lng, N.lat]}});
+  }
+  if(edStroke){
+    if(edStroke.pts.length>1) feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: edStroke.pts.map(function(p){ return [p[1], p[0]]; })}});
+    edStroke.pts.forEach(function(p){ feats.push({type:'Feature', properties:{kind:'dp'}, geometry:{type:'Point', coordinates:[p[1], p[0]]}}); });
+  }
+  if(edTool==='plat'){
+    var nid2 = nodeByStation[edSelStation];
+    if(nid2!=null){
+      var N2 = ED.net.nodes[nid2], tan = stationTangent(edSelStation);
+      if(tan){
+        var nx = -tan[1], ny = tan[0], kx = 111320*Math.cos(N2.lat*Math.PI/180);
+        stationCfg(edSelStation).tracks.forEach(function(t, tk){
+          if(t.del) return;
+          var off = t.off || 0;
+          feats.push({type:'Feature', properties:{kind:'ph', tk:tk}, geometry:{type:'Point', coordinates:[N2.lng + (nx*off)/kx, N2.lat + (ny*off)/111320]}});
+        });
+      }
     }
-  });
+  }
   return feats;
 }
 function refreshEdSource(){
@@ -1981,14 +2352,24 @@ function refreshEdSource(){
 function addEdLayers(){
   if(!map || edOnMap) return;
   map.addSource('ed-src', {type:'geojson', data:{type:'FeatureCollection', features:edFeatures()}});
-  map.addLayer({id:'ed-line', type:'line', source:'ed-src', filter:['==',['get','kind'],'line'], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#d97706','line-width':3,'line-opacity':0.9}});
+  map.addLayer({id:'ed-line', type:'line', source:'ed-src', filter:['==',['get','kind'],'e'], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':['case',['==',['get','sel'],1],'#dc2626','#d97706'], 'line-width':['case',['==',['get','sel'],1],4.5,3], 'line-opacity':0.9}});
+  map.addLayer({id:'ed-draw', type:'line', source:'ed-src', filter:['==',['get','kind'],'dl'], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#d97706','line-width':3,'line-dasharray':[2,1.5],'line-opacity':0.95}});
   map.addLayer({id:'ed-vert', type:'circle', source:'ed-src', filter:['==',['get','kind'],'v'], paint:{'circle-radius':5,'circle-color':'#ffffff','circle-stroke-color':'#d97706','circle-stroke-width':2}});
-  map.addLayer({id:'ed-st', type:'circle', source:'ed-src', filter:['==',['get','kind'],'st'], paint:{'circle-radius':9,'circle-color':'#d97706','circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
+  map.addLayer({id:'ed-dp', type:'circle', source:'ed-src', filter:['==',['get','kind'],'dp'], paint:{'circle-radius':5,'circle-color':'#d97706','circle-stroke-color':'#ffffff','circle-stroke-width':2}});
+  map.addLayer({id:'ed-j', type:'circle', source:'ed-src', filter:['==',['get','kind'],'j'], paint:{'circle-radius':6.5,'circle-color':'#f59e0b','circle-stroke-color':'#ffffff','circle-stroke-width':2}});
+  map.addLayer({id:'ed-st', type:'circle', source:'ed-src', filter:['==',['get','kind'],'st'], paint:{'circle-radius':9,'circle-color':['case',['==',['get','sel'],1],'#dc2626','#d97706'],'circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
+  map.addLayer({id:'ed-ph', type:'circle', source:'ed-src', filter:['==',['get','kind'],'ph'], paint:{'circle-radius':8,'circle-color':'#2563eb','circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
   edOnMap = true;
 }
 function edSetVis(){
   if(!map || !edOnMap) return;
-  ['ed-line','ed-vert','ed-st'].forEach(function(id){ try{ map.setLayoutProperty(id, 'visibility', edOpen ? 'visible' : 'none'); }catch(e){} });
+  ['ed-line','ed-draw','ed-vert','ed-dp','ed-j','ed-st','ed-ph'].forEach(function(id){ try{ map.setLayoutProperty(id, 'visibility', edOpen ? 'visible' : 'none'); }catch(e){} });
+}
+function queryEd(pt, layers){
+  for(var i=0;i<layers.length;i++){
+    try{ var q = map.queryRenderedFeatures(pt, {layers:[layers[i]]}); if(q && q.length) return q; }catch(err){}
+  }
+  return null;
 }
 function regEdHandlers(){
   if(edHandlersOn || !map) return;
@@ -1996,89 +2377,135 @@ function regEdHandlers(){
   map.on('mousedown', function(e){
     if(!edOpen) return;
     edDownPos = {x:e.point.x, y:e.point.y};
-    if(edTool!=='move') return;
-    var fs = null;
-    try{ fs = map.queryRenderedFeatures(e.point, {layers:['ed-st','ed-vert']}); }catch(err){}
+    var layers = edTool==='plat' ? ['ed-ph','ed-st'] : (edTool==='move' ? ['ed-st','ed-j','ed-vert'] : []);
+    if(!layers.length) return;
+    var fs = queryEd(e.point, layers);
     if(fs && fs.length){
       var p = fs[0].properties;
-      edDrag = {path:p.path, idx:+p.idx};
-      try{ map.dragPan.disable(); }catch(err){}
-      if(p.kind==='st') selectEdStation(+p.s, false);
-      if(e.originalEvent) e.originalEvent.preventDefault();
+      if(p.kind==='v') edDrag = {kind:'v', e:p.e, idx:+p.idx};
+      else if(p.kind==='st') edDrag = {kind:'node', id:nodeByStation[+p.s]};
+      else if(p.kind==='j') edDrag = {kind:'node', id:p.id};
+      else if(p.kind==='ph') edDrag = {kind:'ph', tk:+p.tk};
+      if(edDrag){
+        try{ map.dragPan.disable(); }catch(err){}
+        if(p.kind==='st') selectEdStation(+p.s, false);
+        if(e.originalEvent) e.originalEvent.preventDefault();
+      }
     }
   });
   map.on('mousemove', function(e){
     if(!edOpen || !edDrag) return;
-    var E = ED.paths[edDrag.path];
-    if(E && E.pts[edDrag.idx]) E.pts[edDrag.idx] = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+    var ll = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+    if(edDrag.kind==='v'){
+      var E = ED.net.edges[edDrag.e];
+      if(E) E.pts[edDrag.idx] = ll;
+    } else if(edDrag.kind==='node'){
+      var N = ED.net.nodes[edDrag.id];
+      if(N){ N.lat = ll[0]; N.lng = ll[1]; syncEdgeEnds(edDrag.id); }
+    } else if(edDrag.kind==='ph'){
+      var nid = nodeByStation[edSelStation], tan = stationTangent(edSelStation);
+      if(nid!=null && tan){
+        var N2 = ED.net.nodes[nid];
+        var kx = 111320*Math.cos(N2.lat*Math.PI/180);
+        var rx = (ll[1]-N2.lng)*kx, ry = (ll[0]-N2.lat)*111320;
+        var off = rx*(-tan[1]) + ry*tan[0];
+        off = Math.max(-40, Math.min(40, Math.round(off*10)/10));
+        stationCfg(edSelStation).tracks[edDrag.tk].off = off;
+      }
+    }
     refreshEdSource();
   });
   map.on('mouseup', function(){
     if(edDrag){
+      var wasPh = edDrag.kind==='ph';
       edDrag = null;
       try{ map.dragPan.enable(); }catch(err){}
       applyLayout();
+      if(wasPh) renderStationBody();
     }
   });
   map.on('click', function(e){
     if(!edOpen) return;
     if(edDownPos && Math.abs(e.point.x-edDownPos.x) + Math.abs(e.point.y-edDownPos.y) > 6) return; // it was a drag
+    var ll = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+    if(edTool==='draw'){ drawClick(e, ll); return; }
+    if(edTool==='place'){ placeStationAt(ll); return; }
     if(edTool==='add'){
-      var kx = 111320*Math.cos(e.lngLat.lat*Math.PI/180), ky = 111320;
-      var px = e.lngLat.lng*kx, py = e.lngLat.lat*ky, best = null;
-      ['main','hako'].forEach(function(k){
-        var pts = ED.paths[k].pts;
-        for(var i=0;i+1<pts.length;i++){
-          var ax = pts[i][1]*kx, ay = pts[i][0]*ky, bx = pts[i+1][1]*kx, by = pts[i+1][0]*ky;
-          var dx = bx-ax, dy = by-ay, L2 = dx*dx + dy*dy || 1;
-          var t = ((px-ax)*dx + (py-ay)*dy)/L2; t = Math.max(0, Math.min(1, t));
-          var qx = ax+dx*t, qy = ay+dy*t, d = Math.sqrt((px-qx)*(px-qx) + (py-qy)*(py-qy));
-          if(!best || d<best.d) best = {k:k, i:i, d:d, lat:qy/ky, lng:qx/kx};
-        }
-      });
+      var best = nearestEdgePoint(ll);
       if(best && best.d<80){
-        var E2 = ED.paths[best.k];
-        E2.pts.splice(best.i+1, 0, [+best.lat.toFixed(6), +best.lng.toFixed(6)]);
-        for(var s in E2.stI){ if(E2.stI[s]>best.i) E2.stI[s]++; }
+        ED.net.edges[best.e].pts.splice(best.i+1, 0, best.pt);
         applyLayout(); refreshEdSource();
-        showToast('頂点を追加しました（' + (best.k==='main' ? '本線' : '箱崎線') + '）');
-      } else {
-        showToast('線路の近くをタップしてください');
-      }
-    } else if(edTool==='del'){
-      var fs = null;
-      try{ fs = map.queryRenderedFeatures(e.point, {layers:['ed-vert','ed-st']}); }catch(err){}
-      if(fs && fs.length){
-        var p2 = fs[0].properties, E3 = ED.paths[p2.path], ix = +p2.idx;
-        for(var s2 in E3.stI){ if(E3.stI[s2]===ix){ showToast('駅のある頂点は削除できません。先に駅を別の場所へドラッグしてください'); return; } }
-        E3.pts.splice(ix, 1);
-        for(var s3 in E3.stI){ if(E3.stI[s3]>ix) E3.stI[s3]--; }
-        applyLayout(); refreshEdSource();
-        showToast('頂点を削除しました');
-      }
-    } else {
-      var fs2 = null;
-      try{ fs2 = map.queryRenderedFeatures(e.point, {layers:['ed-st']}); }catch(err){}
-      if(fs2 && fs2.length) selectEdStation(+fs2[0].properties.s, false);
+        showToast('頂点を追加しました');
+      } else showToast('線路の近くをタップしてください');
+      return;
+    }
+    if(edTool==='del'){ delClick(e); return; }
+    if(edTool==='plat'){
+      var fp = queryEd(e.point, ['ed-st']);
+      if(fp) selectEdStation(+fp[0].properties.s, false);
+      return;
+    }
+    // move tool: select a station or an edge
+    var fs2 = queryEd(e.point, ['ed-st']);
+    if(fs2){ selectEdStation(+fs2[0].properties.s, false); return; }
+    var fs3 = queryEd(e.point, ['ed-line']);
+    if(fs3){ edSelEdge = fs3[0].properties.id; renderEdgeBody(); refreshEdSource(); return; }
+    var fs4 = queryEd(e.point, ['ed-j']);
+    if(fs4){ showToast('分岐点です。ドラッグで移動、「削除」ツールで取り除けます'); }
+  });
+  map.on('dblclick', function(e){
+    if(edOpen && edTool==='draw'){
+      if(e.originalEvent) e.originalEvent.preventDefault();
+      finishStroke();
     }
   });
 }
+function delClick(e){
+  var fs = queryEd(e.point, ['ed-vert']);
+  if(fs){
+    var p = fs[0].properties, E = ED.net.edges[p.e];
+    if(E){ E.pts.splice(+p.idx, 1); applyLayout(); refreshEdSource(); showToast('頂点を削除しました'); }
+    return;
+  }
+  var fs2 = queryEd(e.point, ['ed-st']);
+  if(fs2){ showToast('駅は「駅の設定」の「駅を外す」から外してください（線路は残ります）'); return; }
+  var fs3 = queryEd(e.point, ['ed-j']);
+  if(fs3){
+    removeNodeGeneric(fs3[0].properties.id);
+    applyLayout(); refreshEdSource(); renderNetStatus();
+    showToast('分岐点を削除し、線路をつなぎ直しました');
+    return;
+  }
+  var fs4 = queryEd(e.point, ['ed-line']);
+  if(fs4){
+    var eid = fs4[0].properties.id;
+    delete ED.net.edges[eid];
+    if(edSelEdge===eid){ edSelEdge = null; renderEdgeBody(); }
+    applyLayout(); refreshEdSource(); renderNetStatus();
+    showToast('線路（区間）を削除しました');
+  }
+}
 // ---------- Editor panel ----------
 var ED_HINTS = {
-  move: '丸い頂点をドラッグすると線路の形を変えられます。大きな丸は駅の停車位置で、ドラッグすると駅ごと動きます。駅の丸をタップすると、下の設定がその駅に切り替わります。変更はその場で列車の走行に反映されます。',
+  move: '丸い頂点をドラッグすると線路の形を変えられます。大きな丸は駅（ドラッグで駅ごと移動）、オレンジの丸は分岐点です。駅の丸をタップすると下の設定がその駅に切り替わり、線路をタップすると区間の設定が出ます。変更はその場で列車の走行に反映されます。',
+  draw: '地図をタップして線路の頂点を打っていきます。駅や分岐点の近くでタップすると、そこから／そこへ接続します。終点でもう一方の駅・分岐点をタップするか、「線路を確定」を押すと線路になります（ダブルクリックでも確定）。',
+  place: '下の「駅の設定」で選んだ駅を、タップした線路の上に配置します。線路はその位置で分かれて駅が組み込まれ、列車はその駅を通る進路を取ります。配置済みの駅を選んで別の線路をタップすると引っ越します。',
+  plat: '駅を選ぶと、その駅の番線のハンドル（青い丸）が地図に出ます。ハンドルを線路の横方向へドラッグすると、その番線の位置が変わります。名前・数値での設定と番線の追加・削除は下の「駅の設定」からもできます。',
   add: '線路の近くをタップすると、その位置に頂点を追加します。頂点を増やすとカーブを細かく描けます。',
-  del: '頂点をタップすると削除します。駅のある頂点は削除できません（先に駅を別の場所へドラッグしてください）。'
+  del: '頂点をタップすると削除します。分岐点をタップすると、分岐点を取り除いて線路をつなぎ直します。線路をタップすると、その区間を削除します（列車が通れなくなることがあります）。'
 };
 function setEdTool(t){
   edTool = t;
   document.querySelectorAll('#edTools [data-tool]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-tool')===t); });
   var h = $('edHint'); if(h) h.textContent = ED_HINTS[t] || '';
+  updateDrawUI();
+  refreshEdSource();
 }
 function edMsg(msg){ var m = $('edMsg'); if(m) m.textContent = msg; }
 function renderEdStations(){
   var sel = $('edStationSel'); if(!sel) return;
   var h = '';
-  TRAINDATA.stations.forEach(function(nm, i){ h += '<option value="' + i + '">' + i + ': ' + escHtml(nm) + '</option>'; });
+  TRAINDATA.stations.forEach(function(nm, i){ h += '<option value="' + i + '">' + i + ': ' + escHtml(nm) + (nodeByStation[i]==null ? '（未配置）' : '') + '</option>'; });
   sel.innerHTML = h;
   sel.value = String(edSelStation);
 }
@@ -2086,11 +2513,14 @@ function selectEdStation(s, fly){
   edSelStation = s;
   var sel = $('edStationSel'); if(sel) sel.value = String(s);
   renderStationBody();
+  refreshEdSource();
   if(fly) flyToEdStation();
 }
 function flyToEdStation(){
   if(!map) return;
-  try{ map.easeTo({center: stCoord(edSelStation), zoom: Math.max(map.getZoom(), 15.5), duration: 600}); }catch(e){}
+  var c = stCoord(edSelStation);
+  if(!c){ showToast(TRAINDATA.stations[edSelStation] + ' はまだ配置されていません'); return; }
+  try{ map.easeTo({center: c, zoom: Math.max(map.getZoom(), 15.5), duration: 600}); }catch(e){}
 }
 function renderStationBody(){
   var body = $('edStationBody'); if(!body) return;
@@ -2099,8 +2529,10 @@ function renderStationBody(){
   var ev = effElev(s);
   var evSel = ev===-13 ? 'u' : (ev===0 ? 'g' : (ev===7 ? 'e' : 'c'));
   var tracks = effTracks(s), mains = effMains(s);
+  var placed = nodeByStation[s]!=null;
   var h = '';
-  h += '<p class="ed-note">' + escHtml(TRAINDATA.stations[s]) + '（' + line + '）　駅の位置は、地図の大きな丸をドラッグして動かせます。</p>';
+  h += '<p class="ed-note">' + escHtml(TRAINDATA.stations[s]) + '（' + line + '）　' + (placed ? '配置済み：地図の大きな丸をドラッグすると駅ごと動きます。' : '未配置：「駅を置く」ツールで線路の上をタップすると配置できます。') + '</p>';
+  if(placed) h += '<div class="ed-row"><button class="legend-btn" id="edUnplace" type="button">駅を外す（未配置にする）</button></div>';
   h += '<div class="ed-row"><span class="ed-lab">高さ</span>'
     + '<select id="edElevSel" class="ed-select-sm" aria-label="高さの種別">'
     + '<option value="u"' + (evSel==='u' ? ' selected' : '') + '>地下（−13m）</option>'
@@ -2120,8 +2552,23 @@ function renderStationBody(){
   }
   h += '<div class="ed-row"><span class="ed-lab">下り本線</span><select class="ed-select-sm ed-main" data-which="k" aria-label="下り本線">' + mainOpts(mains[0]) + '</select>'
     + '<span class="ed-lab">上り本線</span><select class="ed-select-sm ed-main" data-which="n" aria-label="上り本線">' + mainOpts(mains[1]) + '</select></div>';
-  h += '<p class="ed-note">オフセットは線路中心からの横位置（m）で、＋は下り方向に向かって左側です。列車は各駅で、ファイルの番線データとこの設定に従ってホームへ入ります。番線の削除は、その番線を使う列車がないときだけできます。</p>';
+  h += '<p class="ed-note">オフセットは線路中心からの横位置（m）で、＋は下り方向に向かって左側です。「番線」ツールで地図上の青いハンドルをドラッグしても変えられます。列車は配線網の上を進路を計算して走り、各駅ではファイルの番線データとこの設定に従ってホームへ入ります。番線の削除は、その番線を使う列車がないときだけできます。</p>';
   body.innerHTML = h;
+  renderEdStations();
+}
+function renderEdgeBody(){
+  var sec = $('edEdgeSec'), body = $('edEdgeBody');
+  if(!sec || !body) return;
+  var E = edSelEdge ? ED.net.edges[edSelEdge] : null;
+  if(!E){ sec.classList.add('hide'); body.innerHTML = ''; return; }
+  sec.classList.remove('hide');
+  function nm(nid){ var n = ED.net.nodes[nid]; if(!n) return '？'; return n.kind==='st' ? TRAINDATA.stations[n.s] : '分岐点'; }
+  body.innerHTML = '<p class="ed-note">' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + '（長さ 約 ' + Math.round(E.total || 0) + 'm）</p>'
+    + '<div class="ed-row"><span class="ed-lab">線路</span><select id="edEdgeSingle" class="ed-select-sm" aria-label="単線・複線">'
+    + '<option value="0"' + (!E.single ? ' selected' : '') + '>複線（上下で別々の線）</option>'
+    + '<option value="1"' + (E.single ? ' selected' : '') + '>単線（上下で共用）</option></select>'
+    + '<button class="legend-btn" id="edEdgeDel" type="button">この線路を削除</button></div>'
+    + '<p class="ed-note">単線にすると、この区間では上下の列車が同じ線路（中心線）を走ります。</p>';
 }
 function trackUsage(s, tk){
   var n = 0;
@@ -2163,7 +2610,11 @@ function edBodyChange(e){
 }
 function edBodyClick(e){
   var t = e.target, s = edSelStation;
-  if(t.id==='edAddTrack'){
+  if(t.id==='edUnplace'){
+    removeStationNode(s);
+    applyLayout(); refreshEdSource(); renderStationBody(); renderNetStatus();
+    showToast(TRAINDATA.stations[s] + ' を未配置にしました（線路は残ります）');
+  } else if(t.id==='edAddTrack'){
     var cfg = stationCfg(s);
     var mx = null;
     cfg.tracks.forEach(function(x){ if(!x.del && (mx==null || x.off>mx)) mx = x.off; });
@@ -2198,18 +2649,25 @@ function openEditor(){
     document.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-mode')==='2d'); });
     setMode('2d');
   }
+  try{ map.doubleClickZoom.disable(); }catch(e){}
   try{ addEdLayers(); }catch(e){}
   regEdHandlers();
   edSetVis();
+  refreshNet();
   refreshEdSource();
   renderEdStations();
   renderStationBody();
+  renderEdgeBody();
+  renderNetStatus();
+  updateDrawUI();
 }
 function closeEditor(){
   edOpen = false;
   window.__edOpen = false;
+  edStroke = null;
   $('editorPanel').classList.add('hide');
   $('btnEditor').classList.remove('active');
+  try{ map.doubleClickZoom.enable(); }catch(e){}
   edSetVis();
 }
 // A layout embedded by the standalone download (or shipped with the file)
@@ -2249,6 +2707,42 @@ document.addEventListener('DOMContentLoaded', function(){
   $('edFly').addEventListener('click', flyToEdStation);
   $('edStationBody').addEventListener('change', edBodyChange);
   $('edStationBody').addEventListener('click', edBodyClick);
+  $('edEdgeBody').addEventListener('change', function(e){
+    if(e.target.id==='edEdgeSingle' && edSelEdge && ED.net.edges[edSelEdge]){
+      ED.net.edges[edSelEdge].single = e.target.value==='1';
+      applyLayout(); renderEdgeBody();
+      showToast(ED.net.edges[edSelEdge].single ? '単線にしました' : '複線にしました');
+    }
+  });
+  $('edEdgeBody').addEventListener('click', function(e){
+    if(e.target.id==='edEdgeDel' && edSelEdge){
+      delete ED.net.edges[edSelEdge];
+      edSelEdge = null;
+      renderEdgeBody();
+      applyLayout(); refreshEdSource(); renderNetStatus();
+      showToast('線路（区間）を削除しました');
+    }
+  });
+  $('edDrawDone').addEventListener('click', finishStroke);
+  $('edDrawCancel').addEventListener('click', function(){ cancelStroke(); showToast('線路を引くのを取り消しました'); });
+  var edClearArm = false, edClearTimer = null;
+  $('edClear').addEventListener('click', function(){
+    var btn = this;
+    if(!edClearArm){
+      edClearArm = true;
+      btn.textContent = '本当に全部消しますか？（もう一度押すと消去）';
+      edClearTimer = setTimeout(function(){ edClearArm = false; btn.textContent = '配線を一から引き直す'; }, 4000);
+      return;
+    }
+    clearTimeout(edClearTimer);
+    edClearArm = false;
+    btn.textContent = '配線を一から引き直す';
+    ED.net = {nodes:{}, edges:{}, nextN:0, nextE:0};
+    NET = ED.net;
+    edSelEdge = null; edStroke = null;
+    applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody(); renderNetStatus();
+    showToast('配線をすべて消しました。「線路を敷く」から引き直せます');
+  });
   $('edExport').addEventListener('click', downloadLayout);
   $('edImportBtn').addEventListener('click', function(){ $('edImportFile').click(); });
   $('edImportFile').addEventListener('change', function(){ if(this.files && this.files[0]) importLayoutFile(this.files[0]); this.value = ''; });
@@ -2277,7 +2771,6 @@ document.addEventListener('DOMContentLoaded', function(){
   if(!reduced){ try{ startPlay(); }catch(e){} }
   requestAnimationFrame(trainLoop);
 });
-
 </script>
 </body>
 </html>
