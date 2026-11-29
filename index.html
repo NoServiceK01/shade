@@ -1296,7 +1296,13 @@ function zoneOf(eA, eB){
 // node: {id, kind:'st'|'j', s:station index|null, lat, lng}
 // edge: {id, a, b, pts:[[lat,lng],...], single:bool, cum, total}
 // Invariant: an edge's first/last points are exactly its nodes'
-// positions. Offsets (platform tracks, running lines) use the line's
+// positions — except the two single tracks of a double-track stretch
+// (edges with a lane): their ends stay on their own track, offset
+// sideways from the node, so a double track stays two parallel lines
+// all the way to its ends and never tapers into a single line at a
+// station or junction. The node is the logical connection point
+// between the tracks, not a point the rails converge to.
+// Offsets (platform tracks, running lines) use the line's
 // Kudari frame: positive = left when facing the Kudari direction, which
 // along the station sequence is the direction of increasing station
 // index — the same convention the file-derived layout already used.
@@ -1510,14 +1516,16 @@ function buildNetFromChains(mp, mStI, hp, hStI){
   function addNode(s, p){ var id = 'n'+(nn++); nodes[id] = {id:id, kind:'st', s:s, lat:p[0], lng:p[1]}; return id; }
   function addEdge(a, b, pts, single, lane){ var id = 'e'+(ne++); var cp = pts.map(function(p){ return [p[0], p[1]]; }); if(cp.length===1) cp = [cp[0], cp[0]]; var E = {id:id, a:a, b:b, pts:cp, single:!!single}; if(lane!=null) E.lane = lane; edges[id] = E; return id; }
   // A double-track stretch is laid as two independent single tracks,
-  // each offset to its own side; both fan into the station nodes at
-  // the ends, like points (turnouts) do.
+  // each offset to its own side and running parallel to the very ends
+  // (the ends do NOT converge into the station nodes).
   function addStretch(a, b, slice, single){
     if(single || slice.length<2){ addEdge(a, b, slice, true); return; }
     [RUN_HALF, -RUN_HALF].forEach(function(off){
+      // Keep the offset endpoints as they are: the two tracks run
+      // parallel right up to the ends instead of fanning into the
+      // station node (which used to make every double-track end look
+      // — and behave — like a single track).
       var lp = offsetPolyline(slice, off, 40);
-      var na = nodes[a], nb = nodes[b];
-      lp[0] = [na.lat, na.lng]; lp[lp.length-1] = [nb.lat, nb.lng];
       addEdge(a, b, lp, true, off);
     });
   }
@@ -2154,7 +2162,7 @@ function currentLayout(){
     format: 'fukuchika-track-layout',
     version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ちます。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
     stationNames: TRAINDATA.stations.slice(),
     network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
@@ -2182,10 +2190,12 @@ function loadLayoutData(L){
         var mm = String(e.id).match(/(\d+)$/); if(mm) net.nextE = Math.max(net.nextE, +mm[1]+1);
       });
       // Invariant: edge endpoints sit exactly on their nodes —
-      // except crossovers, whose ends sit on a running line.
+      // except crossovers, whose ends sit on a running line, and the
+      // two tracks of a double-track stretch (lane edges), whose ends
+      // stay on their own track so the pair stays parallel to the end.
       for(var eid in net.edges){
         var E = net.edges[eid], na = net.nodes[E.a], nb = net.nodes[E.b];
-        if(E.xover) continue;
+        if(E.xover || E.lane!=null) continue;
         E.pts[0] = [na.lat, na.lng];
         E.pts[E.pts.length-1] = [nb.lat, nb.lng];
       }
@@ -2266,12 +2276,20 @@ function nodeOffsetPt(N, v){
   var kx = 111320*Math.cos(N.lat*Math.PI/180);
   return [+(N.lat + v[1]/111320).toFixed(6), +(N.lng + v[0]/kx).toFixed(6)];
 }
-function syncEdgeEnds(nid){
+function syncEdgeEnds(nid, prev){
   var N = ED.net.nodes[nid]; if(!N) return;
   incidentEdges(nid).forEach(function(eid){
     var E = ED.net.edges[eid]; if(!E) return;
-    if(E.a===nid) E.pts[0] = (E.xover && E.xA) ? nodeOffsetPt(N, E.xA) : [N.lat, N.lng];
-    if(E.b===nid) E.pts[E.pts.length-1] = (E.xover && E.xB) ? nodeOffsetPt(N, E.xB) : [N.lat, N.lng];
+    // The two tracks of a double-track stretch keep their own ends:
+    // when the node moves, a lane edge's end shifts by the same delta
+    // instead of snapping onto the node, so the pair of tracks stays
+    // parallel right up to the end and never collapses into one line.
+    function laneEnd(cur){
+      if(!prev) return cur;
+      return [+(cur[0] + (N.lat - prev[0])).toFixed(6), +(cur[1] + (N.lng - prev[1])).toFixed(6)];
+    }
+    if(E.a===nid) E.pts[0] = (E.xover && E.xA) ? nodeOffsetPt(N, E.xA) : (E.lane!=null && !E.xover ? laneEnd(E.pts[0]) : [N.lat, N.lng]);
+    if(E.b===nid) E.pts[E.pts.length-1] = (E.xover && E.xB) ? nodeOffsetPt(N, E.xB) : (E.lane!=null && !E.xover ? laneEnd(E.pts[E.pts.length-1]) : [N.lat, N.lng]);
   });
 }
 // Remove a node; with exactly two incident edges they are merged into
@@ -2432,8 +2450,9 @@ function placeStationAt(ll){
     var E0 = ED.net.edges[best.e];
     if(E0 && (E0.a===cur || E0.b===cur)){
       var N0 = ED.net.nodes[cur];
+      var prev0 = [N0.lat, N0.lng];
       N0.lat = best.pt[0]; N0.lng = best.pt[1];
-      syncEdgeEnds(cur);
+      syncEdgeEnds(cur, prev0);
       applyLayout(); refreshEdSource();
       showToast(TRAINDATA.stations[s] + ' の位置を調整しました');
       return;
@@ -2512,8 +2531,88 @@ function snapTarget(e, ll){
   }
   return null;
 }
+// Which track of a double-track stretch a snap landed on, captured
+// BEFORE the edge is split (splitting replaces the edge id). Used to
+// recognise a single line drawn diagonally across a double-track
+// stretch — that becomes a scissors crossover (両渡り). Returns null
+// when the snap is not on one track of a double-track pair.
+function laneSnapInfo(snap){
+  if(!snap || !ED.net) return null;
+  if(snap.edge){
+    var E = ED.net.edges[snap.edge];
+    if(!E || E.lane==null || E.xover) return null;
+    return {edge:snap.edge, lane:E.lane, along:snap.along || 0, total:E.total || 0, a:E.a, b:E.b, pt:snap.pt, pars:parallelEdges(snap.edge)};
+  }
+  if(snap.node){
+    var N = ED.net.nodes[snap.node]; if(!N) return null;
+    var inc = incidentEdges(snap.node), found = null;
+    for(var i=0;i<inc.length;i++){
+      var X = ED.net.edges[inc[i]];
+      if(X && X.lane!=null && !X.xover){ found = {edge:inc[i], lane:X.lane, along:(X.a===snap.node ? 0 : (X.total || 0)), total:X.total || 0, a:X.a, b:X.b, pt:[N.lat, N.lng], pars:parallelEdges(inc[i])}; break; }
+    }
+    return found;
+  }
+  return null;
+}
+// Nearest point on any track with the given lane offset (one side of
+// a double-track pair), anywhere in the network.
+function nearestOnLane(lane, ll){
+  var best = null;
+  for(var eid in ED.net.edges){
+    var E = ED.net.edges[eid];
+    if(!E || E.lane==null || E.xover || E.lane*lane<=0) continue;
+    var r = nearestPointOnEdge(eid, ll);
+    if(r && (!best || r.d<best.d)) best = r;
+  }
+  return best;
+}
+// A single line drawn with the 単線 pattern from one track of a
+// double-track stretch diagonally to the other track is a crossover,
+// not an ordinary track: lay BOTH diagonals of a scissors crossover
+// (両渡り) — the drawn one (a→b) plus its mirror — as xover edges.
+// Returns 1 when a scissors was built, -1 when the stroke links the
+// two tracks but is too straight across for a scissors (a single
+// diagonal crossover is built by the caller), 0 when the stroke is
+// not a within-double-track diagonal at all.
+function tryScissors(a, b){
+  var si = edStroke && edStroke.startInfo, ei = edStroke && edStroke.endInfo;
+  if(!si || !ei) return 0;
+  if(si.lane==null || ei.lane==null || si.lane*ei.lane>=0) return 0;
+  var samePair = (si.a===ei.a && si.b===ei.b) || (si.a===ei.b && si.b===ei.a);
+  var inPars = (si.pars && si.pars.indexOf(ei.edge)>=0) || (ei.pars && ei.pars.indexOf(si.edge)>=0);
+  var dist = havM(si.pt, ei.pt);
+  // The two taps must belong to the same double-track stretch: either
+  // they are on the paired tracks themselves, or (after splits) very
+  // close to each other. A scissors spans at most a few hundred metres.
+  if(samePair || inPars){ if(dist>400) return 0; }
+  else if(dist>80) return 0;
+  var eAlong = ei.along;
+  if(si.a===ei.b && si.b===ei.a) eAlong = (ei.total || 0) - ei.along;
+  if(Math.abs(eAlong - si.along) < 8) return -1;
+  // Mirror junctions: on the end track at the start point's position,
+  // and on the start track at the end point's position.
+  var m1 = nearestOnLane(ei.lane, si.pt);
+  if(!m1 || m1.d>10) return -1;
+  var jB1 = splitEdgeAtPoint(m1.e, m1.pt);
+  var m2 = nearestOnLane(si.lane, ei.pt);
+  if(!m2 || m2.d>10) return -1;
+  var jA2 = splitEdgeAtPoint(m2.e, m2.pt);
+  if(!jB1 || !jA2 || jB1===b || jA2===a || jB1===jA2 || jB1===a || jA2===b) return -1;
+  refreshNet();
+  function diag(nA, nB){
+    var NA = ED.net.nodes[nA], NB = ED.net.nodes[nB];
+    if(!NA || !NB) return;
+    var pts = [];
+    for(var i=0;i<=4;i++) pts.push([+(NA.lat + (NB.lat-NA.lat)*i/4).toFixed(6), +(NA.lng + (NB.lng-NA.lng)*i/4).toFixed(6)]);
+    var id = addNetEdge(nA, nB, pts, true);
+    ED.net.edges[id].xover = true;
+  }
+  diag(a, b);
+  diag(jB1, jA2);
+  return 1;
+}
 function beginStroke(snap, ll){
-  edStroke = {pts:[], startNode:null, endNode:null, startSplit:null};
+  edStroke = {pts:[], startNode:null, endNode:null, startSplit:null, startInfo:laneSnapInfo(snap), endInfo:null};
   if(snap && snap.node){
     var n = ED.net.nodes[snap.node];
     edStroke.startNode = snap.node;
@@ -2523,11 +2622,12 @@ function beginStroke(snap, ll){
     // Snapping to a track means snapping to that one single track —
     // on a double-track stretch the tap lands on whichever of the two
     // tracks is nearer, never on the centre between them.
+    var fromLabel = laneSideLabel(ED.net.edges[snap.edge]);
     var nid = splitEdgeAtPoint(snap.edge, snap.pt);
     if(nid){
       edStroke.startNode = nid; edStroke.startSplit = nid;
       edStroke.pts = [snap.pt];
-      showToast(laneSideLabel(ED.net.edges[snap.edge]) + 'から分岐して引きます');
+      showToast(fromLabel + 'から分岐して引きます');
     } else edStroke.pts = [ll];
   } else {
     edStroke.pts = [ll];
@@ -2544,12 +2644,15 @@ function drawClick(e, ll){
   } else {
     if(snap && snap.node){
       if(snap.node===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
+      edStroke.endInfo = laneSnapInfo(snap);
       edStroke.endNode = snap.node; finishStroke(); return;
     }
     if(snap && snap.edge){
+      var endInfo2 = laneSnapInfo(snap);
       var nid2 = splitEdgeAtPoint(snap.edge, snap.pt);
       if(nid2){
         if(nid2===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
+        edStroke.endInfo = endInfo2;
         edStroke.endNode = nid2; finishStroke(); return;
       }
     }
@@ -2572,17 +2675,34 @@ function finishStroke(){
   if(a===b){ showToast('始点と終点が同じため、線路にできませんでした'); cancelStroke(); return; }
   if(edPattern==='double'){
     // A double track is two single tracks: lay each side as its own
-    // edge with its own geometry, fanning into the end nodes.
+    // edge with its own geometry. The ends keep their offset — the
+    // two tracks stay parallel to the very end instead of fanning
+    // into the end nodes and turning into a single line there.
     [RUN_HALF, -RUN_HALF].forEach(function(off){
       var lp = offsetPolyline(ep, off, 30);
-      lp[0] = [na.lat, na.lng];
-      var nb2 = ED.net.nodes[b];
-      lp[lp.length-1] = [nb2.lat, nb2.lng];
       addNetEdge(a, b, lp, true, off);
     });
     edStroke = null;
     applyLayout(); refreshEdSource(); updateDrawUI();
     showToast('複線（単線×2本）の線路を敷きました。続けて次の線路も引けます');
+    return;
+  }
+  // Single pattern drawn diagonally across a double-track stretch
+  // (from one of its two tracks to the other) becomes a crossover:
+  // a proper diagonal earns the full scissors pair (両渡り).
+  var sc = tryScissors(a, b);
+  if(sc===1){
+    edStroke = null;
+    applyLayout(); refreshEdSource(); updateDrawUI();
+    showToast('両渡り分岐を作りました（複線の中で単線を斜めに引くと、ハサミ状の2本の渡り線になります）');
+    return;
+  }
+  if(sc===-1){
+    var xid = addNetEdge(a, b, ep, true);
+    ED.net.edges[xid].xover = true;
+    edStroke = null;
+    applyLayout(); refreshEdSource(); updateDrawUI();
+    showToast('渡り線を作りました（複線の上下の線路をつなぐ分岐として扱います）');
     return;
   }
   addNetEdge(a, b, ep, true);
@@ -2627,7 +2747,7 @@ function updateDrawUI(){
   } else if(edStroke){
     info.textContent = '頂点 ' + edStroke.pts.length + ' 点（' + (edPattern==='single' ? '単線' : '複線＝単線×2本') + '）。ドラッグでなぞるか、タップで点を追加。終点で駅・分岐点・線路をタップするか、「線路を確定」を押してください。';
   } else {
-    info.textContent = (edPattern==='single' ? '単線' : '複線（単線×2本）') + 'を引きます。ドラッグでなぞるとカーブを描けます（離すと確定）。タップで点を打つ引き方もできます。駅・分岐点・線路の近くでは、その線路1本に吸着してつながります。';
+    info.textContent = (edPattern==='single' ? '単線' : '複線（単線×2本）') + 'を引きます。ドラッグでなぞるとカーブを描けます（離すと確定）。タップで点を打つ引き方もできます。駅・分岐点・線路の近くでは、その線路1本に吸着してつながります。' + (edPattern==='single' ? '複線区間の中で片方の線からもう片方の線へ斜めに引くと、両渡り分岐（ハサミ状の2本の渡り線）になります。' : '複線は終わりまで二本平行のまま引かれます。');
   }
 }
 // ---------- Crossovers (渡り線) ----------
@@ -2910,7 +3030,7 @@ function regEdHandlers(){
       if(E) E.pts[edDrag.idx] = ll;
     } else if(edDrag.kind==='node'){
       var N = ED.net.nodes[edDrag.id];
-      if(N){ N.lat = ll[0]; N.lng = ll[1]; syncEdgeEnds(edDrag.id); }
+      if(N){ var prevN = [N.lat, N.lng]; N.lat = ll[0]; N.lng = ll[1]; syncEdgeEnds(edDrag.id, prevN); }
     } else if(edDrag.kind==='ph'){
       var nid = nodeByStation[edSelStation], tan = stationTangent(edSelStation);
       if(nid!=null && tan){
@@ -2933,11 +3053,12 @@ function regEdHandlers(){
         var llU = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
         var snapU = snapTarget(e, llU);
         if(snapU && snapU.node){
-          if(snapU.node!==edStroke.startNode){ edStroke.endNode = snapU.node; finishStroke(); }
+          if(snapU.node!==edStroke.startNode){ edStroke.endInfo = laneSnapInfo(snapU); edStroke.endNode = snapU.node; finishStroke(); }
           else { cancelStroke(); showToast('始点には戻れません。別の終点を選んでください'); }
         } else if(snapU && snapU.edge){
+          var endInfoU = laneSnapInfo(snapU);
           var nidU = splitEdgeAtPoint(snapU.edge, snapU.pt);
-          if(nidU && nidU!==edStroke.startNode){ edStroke.endNode = nidU; finishStroke(); }
+          if(nidU && nidU!==edStroke.startNode){ edStroke.endInfo = endInfoU; edStroke.endNode = nidU; finishStroke(); }
           else { cancelStroke(); showToast('始点には戻れません。別の終点を選んでください'); }
         } else finishStroke();
         edJustDraggedAt = performance.now();
@@ -3031,7 +3152,7 @@ function delClick(e){
 // ---------- Editor panel ----------
 var ED_HINTS = {
   move: '丸い頂点をドラッグすると線路の形を変えられます。大きな丸は駅（ドラッグで駅ごと移動）、オレンジの丸は分岐点です。駅の丸をタップすると下の設定がその駅に切り替わり、線路をタップすると区間の設定が出ます。変更はその場で列車の走行に反映されます。',
-  draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線はシティーズスカイライン式で、ドラッグでなぞるとプレビューを見ながらカーブを描けて、離すと線路になります。タップで頂点を打っていく引き方もできます。駅・分岐点・既存の線路の近くでは吸着してつながります。複線に吸着するときは、中心ではなく二本のうち近い方の一本に吸着します（複線は単線を二本並べたものとして扱います）。終点で接続先をタップするか、「線路を確定」でも確定できます（ダブルクリックでも確定）。渡り線は、複線の線路の上で2点をタップすると、その間に片渡り／両渡りの分岐を作ります。',
+  draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線はシティーズスカイライン式で、ドラッグでなぞるとプレビューを見ながらカーブを描けて、離すと線路になります。タップで頂点を打っていく引き方もできます。駅・分岐点・既存の線路の近くでは吸着してつながります。複線に吸着するときは、中心ではなく二本のうち近い方の一本に吸着します（複線は単線を二本並べたものとして扱います）。複線の線路は終わりまで二本のまま平行に引かれます（端で一本に寄りません）。終点で接続先をタップするか、「線路を確定」でも確定できます（ダブルクリックでも確定）。両渡りは、複線区間の中で単線パターンで片方の線からもう片方の線へ斜めに引くと、ハサミ状の2本の渡り線として作れます。渡り線パターンで複線の線路の上に2点をタップして作る方法もあります。',
   place: '下の「駅の設定」のリストで駅名と「配置する番線」を選んでから、線路の上をタップすると、その駅・その番線の点がタップした線路（複線ならタップした側の一本）の上に置かれます。線路はその位置で分かれて駅が組み込まれ、もう一方の線路にも同じ位置に分岐点ができて駅とつながるので、上下どちらの列車もその駅を通る進路を取ります。配置済みの駅を選んで別の線路をタップすると引っ越します。',
   plat: '駅を選ぶと、その駅の番線のハンドル（青い丸）が地図に出ます。ハンドルを線路の横方向へドラッグすると、その番線の位置が変わります。名前・数値での設定と番線の追加・削除は下の「駅の設定」からもできます。',
   add: '線路の近くをタップすると、その位置に頂点を追加します。頂点を増やすとカーブを細かく描けます。',
