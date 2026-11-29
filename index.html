@@ -1480,7 +1480,18 @@ function incidentEdges(nid){
 // +1 when the edge's a->b direction is the Kudari direction (station
 // indices increase that way on both lines); platform stubs are drawn in
 // this frame so they land on the same side the trains use.
+var edgeFrameCache = {}, edgeFrameVer = -1;
 function edgeFrame(E){
+  // Memoised per network version: the frame depends only on the edge
+  // and its end stations, but the raw computation scans every station
+  // for hand-drawn stretches, and route building asks for it a lot.
+  if(edgeFrameVer !== netVer){ edgeFrameCache = {}; edgeFrameVer = netVer; }
+  if(E.id && edgeFrameCache[E.id]!=null) return edgeFrameCache[E.id];
+  var r = edgeFrameRaw(E);
+  if(E.id) edgeFrameCache[E.id] = r;
+  return r;
+}
+function edgeFrameRaw(E){
   var a = NET.nodes[E.a], b = NET.nodes[E.b];
   if(a && b && a.kind==='st' && b.kind==='st') return a.s < b.s ? 1 : -1;
   // Hand-drawn stretches run between junctions, where no station pair
@@ -1507,53 +1518,226 @@ function nearestStationIdx(N, exclude){
   }
   return best;
 }
-// Shortest path (fewest edges) between two nodes, as a list of steps
-// {e, from, to}; null when the nodes are not connected.
-function findPathEdges(nA, nB){
-  if(nA===nB) return [];
-  if(nA==null || nB==null) return null;
-  // Crossover (渡り線) edges are a last resort: trains stay on the
-  // ordinary track whenever a route without one exists, and only cut
-  // across when the crossover is the only connection.
-  return bfsPathEdges(nA, nB, false) || bfsPathEdges(nA, nB, true);
+// ---------- Route search: cheapest sensible path over the network ----------
+// Edge traversal cost for a train running in direction dir (0 = Kudari,
+// 1 = Nobori): essentially the geometric length, with two corrections
+// so the picked route is the one a real train would take.
+//  - Crossover (渡り線) edges cost far more than their length, so a
+//    train cuts across only when the crossover is genuinely the way
+//    through (a station spliced into one track of a double-track
+//    stretch, a throat connection) — but a short throat crossover
+//    still beats a kilometres-long detour that avoids crossovers
+//    altogether. The old search (fewest edges, crossovers banned
+//    unless nothing else connected) preferred ANY crossover-free
+//    path, sending trains on huge loops that ran far past their
+//    station, reversed and came back.
+//  - Running over the opposite direction's track costs extra, so
+//    between two parallel chains the train takes its own side.
+// ---------- Points and flat crossings ----------
+// A train may change from one track to another only where a point
+// (分岐) exists. Where two lines merely cross (平面交差) there is no
+// point: each line runs straight through the crossing and no train
+// may turn onto the other line. In the network graph a change of
+// track happens at a node, so the search is turn-aware: at a
+// junction node it may only continue roughly straight (through the
+// crossing, or along its own line), unless the node really has a
+// point — a station node (its throat is full of points), a node a
+// crossover touches, or a simple branch (degree <= 3: an edge ending
+// against another track IS a point). A degree-4+ junction with no
+// crossover is two lines crossing: straight through only.
+var TURN_FREE_DEG = 60;   // at or below this angle a move counts as running straight through
+function edgeAwayDir(E, nid){
+  // Unit direction (east, north) pointing away from node nid along
+  // edge E, sampled ~15 m along the edge so short end segments and
+  // the lateral offset of lane-edge ends do not skew it.
+  if(!E || !E.pts || !E.pts.length) return null;
+  var N = NET.nodes[nid]; if(!N) return null;
+  var d = Math.min(15, (E.total || 0)/2);
+  var pp = (E.a===nid) ? rawPathPoint(E, d) : rawPathPoint(E, (E.total || 0) - d);
+  var kx = 111320*Math.cos(N.lat*Math.PI/180);
+  var vx = (pp.lng - N.lng)*kx, vy = (pp.lat - N.lat)*111320;
+  var L = Math.hypot(vx, vy);
+  if(!(L>0.01)) return null;
+  return [vx/L, vy/L];
 }
-function bfsPathEdges(nA, nB, useX){
+function turnAllowed(nid, inEid, outEid){
+  if(inEid==null) return true;                 // leaving the search origin
+  if(inEid===outEid) return false;             // never reverse back along the same edge
+  var N = NET.nodes[nid]; if(!N) return true;
+  if(N.kind==='st') return true;               // a station throat is full of points
+  var IE = NET.edges[inEid], OE = NET.edges[outEid];
+  if(!IE || !OE) return true;
+  if(IE.xover || OE.xover) return true;        // a crossover end is a point
+  var inc = incidentEdges(nid);
+  if(inc.length<=3) return true;               // a branch or end node is a point
+  for(var i=0;i<inc.length;i++){ var X = NET.edges[inc[i]]; if(X && X.xover) return true; }
+  // A flat crossing (or a plain through joint of two lines): only
+  // roughly straight continuations — the train stays on its own line
+  // and runs through the crossing without switching.
+  var da = edgeAwayDir(IE, nid), db = edgeAwayDir(OE, nid);
+  if(!da || !db) return true;
+  var dot = (-da[0])*db[0] + (-da[1])*db[1];   // arriving travel dir (-da) vs leaving dir (+db)
+  var ang = Math.acos(Math.max(-1, Math.min(1, dot)))*180/Math.PI;
+  return ang <= TURN_FREE_DEG;
+}
+function edgeRunCost(E, dir){
+  var c = E.total || 0;
+  if(E.xover) return c*4 + 250;
+  if(dir!=null && E.lane!=null){
+    var k = E.lane*edgeFrame(E);
+    var want = dir===0 ? RUN_HALF : -RUN_HALF;
+    if(k*want < -0.01) c *= 2.2;
+  }
+  return c;
+}
+// Turn-aware Dijkstra from one node. The state is (node, incoming
+// edge): the same node reached along a different edge is a different
+// state, because whether the train may leave along a given edge
+// depends on how it arrived (see turnAllowed). `seedInE` is the edge
+// the train is already on when it reaches src (it set off along its
+// platform edge toward this end of it). Returns node distances plus
+// what pathSteps needs to rebuild the cheapest step list.
+function dijkstraFrom(src, dir, seedInE, targets){
   var adj = adjacency();
-  if(!adj[nA] || !adj[nB]) return null;
-  var prev = {}, q = [nA];
-  prev[nA] = null;
-  while(q.length){
-    var cur = q.shift();
-    if(cur===nB) break;
-    var lst = adj[cur] || [];
+  var dist = {}, prev = {}, nodeDist = {}, nodeState = {}, done = {};
+  var startKey = src + '|' + (seedInE || '');
+  dist[startKey] = 0; nodeDist[src] = 0; nodeState[src] = startKey;
+  // Early exit: with `targets` given, the search stops once every
+  // target node's cheapest state has settled (route building only
+  // ever needs the one or two entry nodes of the next platform edge,
+  // usually a station or two away — not the whole network).
+  var openTargets = null;
+  if(targets && targets.length){
+    openTargets = {};
+    for(var ti=0; ti<targets.length; ti++) openTargets[targets[ti]] = true;
+  }
+  var heap = [[0, startKey]];
+  function push(d, k){
+    heap.push([d, k]);
+    var i = heap.length-1;
+    while(i>0){ var p = (i-1)>>1; if(heap[p][0] <= heap[i][0]) break; var t = heap[p]; heap[p] = heap[i]; heap[i] = t; i = p; }
+  }
+  function pop(){
+    var top = heap[0], last = heap.pop();
+    if(heap.length){
+      heap[0] = last;
+      var i = 0;
+      for(;;){
+        var l = 2*i+1, r = l+1, m = i;
+        if(l<heap.length && heap[l][0]<heap[m][0]) m = l;
+        if(r<heap.length && heap[r][0]<heap[m][0]) m = r;
+        if(m===i) break;
+        var t = heap[m]; heap[m] = heap[i]; heap[i] = t; i = m;
+      }
+    }
+    return top;
+  }
+  while(heap.length){
+    var top = pop(), bd = top[0], ck = top[1];
+    if(done[ck] || bd > dist[ck]) continue;
+    done[ck] = 1;
+    var sep = ck.lastIndexOf('|');
+    var curNode = ck.slice(0, sep), curIn = ck.slice(sep+1) || null;
+    if(openTargets && openTargets[curNode]){
+      delete openTargets[curNode];
+      if(!Object.keys(openTargets).length) break;
+    }
+    var lst = adj[curNode] || [];
     for(var i=0;i<lst.length;i++){
-      if(!useX){ var XE = NET.edges[lst[i].e]; if(XE && XE.xover) continue; }
-      var nx = lst[i].to;
-      if(!(nx in prev)){ prev[nx] = {from:cur, e:lst[i].e}; q.push(nx); }
+      var E = NET.edges[lst[i].e]; if(!E) continue;
+      if(curIn && !turnAllowed(curNode, curIn, lst[i].e)) continue;
+      var nd = bd + edgeRunCost(E, dir);
+      var nk = lst[i].to + '|' + lst[i].e;
+      if(dist[nk]==null || nd < dist[nk]){
+        dist[nk] = nd; prev[nk] = {pk:ck, e:lst[i].e, from:curNode, to:lst[i].to};
+        push(nd, nk);
+        if(nodeDist[lst[i].to]==null || nd < nodeDist[lst[i].to]){ nodeDist[lst[i].to] = nd; nodeState[lst[i].to] = nk; }
+      }
     }
   }
-  if(!(nB in prev)) return null;
-  var path = [], c = nB;
-  while(prev[c]){ path.push({e:prev[c].e, from:prev[c].from, to:c}); c = prev[c].from; }
+  return {dist:nodeDist, prev:prev, nodeState:nodeState, src:src};
+}
+function pathSteps(dj, src, dst){
+  if(dst===src) return [];
+  var k = dj.nodeState[dst]; if(!k) return null;
+  var path = [];
+  while(k && dj.prev[k]){ var p = dj.prev[k]; path.push({e:p.e, from:p.from, to:p.to}); k = p.pk; }
   path.reverse();
   return path;
 }
-// Lightweight check (no geometry): can this train run at all?
+// Cheapest sensible route between two nodes, as steps {e, from, to};
+// null when the nodes are not connected.
+function findPathEdges(nA, nB, dir){
+  if(nA===nB) return [];
+  if(nA==null || nB==null) return null;
+  return pathSteps(dijkstraFrom(nA, dir, null, [nB]), nA, nB);
+}
+// Connected components of the network (node id -> component number),
+// cached per network version: two stations can be routed between
+// exactly when they share a component.
+var compCache = null, compVer = -1;
+function netComponents(){
+  if(compCache && compVer===netVer) return compCache;
+  var comp = {}, cid = 0, adj = adjacency();
+  for(var nid in NET.nodes){
+    if(nid in comp) continue;
+    var q = [nid]; comp[nid] = cid;
+    while(q.length){
+      var c = q.pop(), lst = adj[c] || [];
+      for(var i=0;i<lst.length;i++) if(!(lst[i].to in comp)){ comp[lst[i].to] = cid; q.push(lst[i].to); }
+    }
+    cid++;
+  }
+  compCache = comp; compVer = netVer;
+  return comp;
+}
+// The placed point of a station's platform track, resolved to the
+// edge it lies on: {eid, along, lat, lng}, or null when the platform
+// has no placed point or the point is not on any track. Cached per
+// network version (the nearest-edge scan walks every edge).
+var platAnchorCache = {}, platAnchorVer = -1;
+function platAnchorFor(s, tk){
+  if(platAnchorVer !== netVer){ platAnchorCache = {}; platAnchorVer = netVer; }
+  var key = s + '|' + tk;
+  if(key in platAnchorCache) return platAnchorCache[key];
+  var res = null;
+  if(typeof ED!=='undefined' && ED && ED.platPos && ED.platPos[s] && ED.platPos[s][tk] && NET){
+    var pp = ED.platPos[s][tk];
+    var ne = nearestEdgePoint([pp.lat, pp.lng]);
+    if(ne && ne.d<=4 && NET.edges[ne.e]) res = {eid:ne.e, along:ne.along, lat:pp.lat, lng:pp.lng};
+  }
+  platAnchorCache[key] = res;
+  return res;
+}
+// Lightweight check (no geometry): can this train run at all? Every
+// stop placed and all stops in one connected component — equivalent
+// to a route existing for every leg, at a fraction of the old cost.
 function trainRouteOk(tr){
-  var P = effPts(tr);
+  var P = effPts(tr), comp = netComponents(), c0 = null;
   for(var i=0;i<P.length;i++){
-    if(nodeByStation[P[i].s]==null) return false;
-    if(i>0 && !findPathEdges(nodeByStation[P[i-1].s], nodeByStation[P[i].s])) return false;
+    var nid = nodeByStation[P[i].s];
+    if(nid==null) return false;
+    if(c0==null) c0 = comp[nid];
+    else if(comp[nid]!==c0) return false;
   }
   return true;
 }
-// The train's route over the network: for every leg between consecutive
-// stops, search the graph and concatenate the edge geometry in travel
-// order. The lateral-offset profile puts the train on its assigned
-// platform track at each of its stops, on the main track through
-// stations it passes, and on the running line (or the centre, on
-// single-track edges) mid-leg; the height profile follows the stations
-// it passes. Cached per network version.
+// The train's route over the network. Every stop is an ANCHOR: when
+// the stop's platform (番線) has been placed on a track in the editor,
+// the anchor is that placed point on its edge, and the route is built
+// from anchor to anchor — the train physically runs along its own
+// platform track through the station and stops exactly at the placed
+// point, instead of diving to the station node (which may be spliced
+// into a different track of the station) and sliding sideways to fake
+// the platform. Without a placed point the anchor is the station node
+// itself. Legs are chained — a leg starts where the previous one
+// ended — so the train never returns to a station node mid-journey,
+// and it may not reverse out of a platform it arrived at (that costs
+// a large penalty, paid only by a service that genuinely reverses).
+// The lateral-offset profile still centres the train on its platform
+// track at each stop, on the main track through stations it passes,
+// and on its running line mid-leg; the height profile follows the
+// stations it passes. Cached per network version.
 function routeForTrain(tr){
   if(tr._route && tr._routeVer===netVer) return tr._route;
   var P = effPts(tr), dir = tr.d===0 ? 0 : 1;
@@ -1562,6 +1746,8 @@ function routeForTrain(tr){
   var pts = [], cum = [0], stopDist = [], profD = [], profO = [], profED = [], profEV = [];
   var passFix = [];   // stations passed through mid-leg: {s, d, abs} for the centring pass below
   var routeSegs = []; // every picked edge of the route: {d0, d1, laneK, lane, single} by route distance
+  var legLaneK = 0;   // lane (Kudari frame) of the last piece of track traversed
+  var prevOrigSingle = false;  // was the previously traversed piece a lone single track?
   function profP(d, o){
     if(profD.length && d < profD[profD.length-1]) d = profD[profD.length-1];
     // No duplicate distances: two control points at the same distance
@@ -1575,15 +1761,34 @@ function routeForTrain(tr){
     if(profED.length && d < profED[profED.length-1]) d = profED[profED.length-1];
     profED.push(d); profEV.push(e);
   }
-  var prevNode = null, legLaneK = 0;
+  function appendPts(list){
+    for(var i=0;i<list.length;i++){
+      var p = list[i], last = pts[pts.length-1];
+      if(!last){ pts.push([p[0], p[1]]); continue; }
+      // Short-segment distance (equirectangular): indistinguishable
+      // from haversine at polyline-vertex spacing, and far cheaper —
+      // a full route appends thousands of vertices. Segments under
+      // 0.3 m are dropped entirely: a placed platform point often sits
+      // a hair from an edge vertex or end, and the resulting
+      // millimetre-long segment poisons the tangent pathPoint reports
+      // there (which the centring pass relies on at the stop).
+      var kx = 111320*Math.cos(p[0]*Math.PI/180);
+      var dx = (p[1]-last[1])*kx, dy = (p[0]-last[0])*111320;
+      var dd = Math.sqrt(dx*dx + dy*dy);
+      if(dd < 0.3) continue;
+      pts.push([p[0], p[1]]);
+      cum.push(cum[cum.length-1] + dd);
+    }
+  }
   // Between the same two nodes there may be two single tracks (a
   // double-track stretch): pick the one on this train's running side.
   function pickLaneEdge(step){
     var want = runBase, bestE = null, bestScore = -1;
-    for(var eid in NET.edges){
-      var X = NET.edges[eid];
+    var lst = adjacency()[step.from] || [];
+    for(var li=0; li<lst.length; li++){
+      if(lst[li].to!==step.to) continue;
+      var X = NET.edges[lst[li].e];
       if(!X || X.xover) continue;
-      if(!((X.a===step.from && X.b===step.to) || (X.a===step.to && X.b===step.from))) continue;
       var score = 0;
       if(X.lane!=null){
         var k = X.lane*edgeFrame(X);
@@ -1595,69 +1800,202 @@ function routeForTrain(tr){
     }
     return bestE || NET.edges[step.e];
   }
+  // Points of edge E between along distances d0 and d1 (either order),
+  // in a->b order, keeping the edge's own vertices in between.
+  function edgeSubPts(E, d0, d1){
+    if(d1<d0){ var t = d0; d0 = d1; d1 = t; }
+    var ds = [d0];
+    for(var j=0;j<E.cum.length;j++){ if(E.cum[j]>d0+0.01 && E.cum[j]<d1-0.01) ds.push(E.cum[j]); }
+    ds.push(d1);
+    var ep = {pts:E.pts, cum:E.cum, total:E.total}, out = [];
+    for(var i=0;i<ds.length;i++){ var pp = rawPathPoint(ep, ds[i]); out.push([pp.lat, pp.lng]); }
+    return out;
+  }
+  // One full edge traversal as part of a leg: geometry plus the
+  // profile bookkeeping (a running-line point on long edges, and a
+  // centring fix for any station passed through on the way).
+  function appendStep(step, legIdx, fromS, toS){
+    var E = pickLaneEdge(step);
+    var laneK = E.lane!=null ? E.lane*edgeFrame(E) : 0;
+    var epts = (E.a===step.from) ? E.pts : E.pts.slice().reverse();
+    var dBefore = cum[cum.length-1];
+    appendPts(epts);
+    var dAfter = cum[cum.length-1];
+    routeSegs.push({d0:dBefore, d1:dAfter, laneK:laneK, lane:E.lane, single:!!E.single});
+    // Mid-leg the train sits on its own running line — the main
+    // track for its direction — wherever the routed geometry runs.
+    if(E.total>400) profP((dBefore+dAfter)/2, E.lane!=null ? (runBase - laneK) : (E.single ? 0 : runBase));
+    legLaneK = laneK;
+    var toNode = NET.nodes[step.to];
+    if(toNode && toNode.kind==='st' && toNode.s!==fromS && toNode.s!==toS){
+      var absP = ((prevOrigSingle || E.single) && E.lane==null) ? 0 : platOffset(toNode.s, null, dir);
+      profP(dAfter, absP - laneK);
+      passFix.push({s:toNode.s, d:profD[profD.length-1], abs:absP, leg:legIdx, idx:profD.length-1});
+      profE(dAfter, effElev(toNode.s));
+    }
+    var origE = NET.edges[step.e];
+    prevOrigSingle = !!(origE && origE.single);
+  }
+  // A partial traversal of edge E between two along distances, in
+  // travel order: entering or leaving a platform edge, or running
+  // between two points on the same edge.
+  function appendPartial(E, fromAlong, toAlong){
+    var laneK = E.lane!=null ? E.lane*edgeFrame(E) : 0;
+    var sub = edgeSubPts(E, Math.min(fromAlong, toAlong), Math.max(fromAlong, toAlong));
+    if(fromAlong > toAlong) sub.reverse();
+    var dBefore = cum[cum.length-1];
+    appendPts(sub);
+    var dAfter = cum[cum.length-1];
+    routeSegs.push({d0:dBefore, d1:dAfter, laneK:laneK, lane:E.lane, single:!!E.single});
+    if(Math.abs(toAlong-fromAlong)>400) profP((dBefore+dAfter)/2, E.lane!=null ? (runBase - laneK) : (E.single ? 0 : runBase));
+    legLaneK = laneK;
+    prevOrigSingle = !!E.single;
+  }
+  // The anchor of stop i: the placed point of its platform track when
+  // that point lies on a track, else the station node.
+  function anchorOf(i){
+    var p = P[i], nid = nodeByStation[p.s];
+    if(nid==null) return null;
+    if(!p.ps && p.tk!=null){
+      var pa = platAnchorFor(p.s, p.tk);
+      if(pa) return {kind:'pt', eid:pa.eid, along:pa.along, lat:pa.lat, lng:pa.lng, nid:nid};
+    }
+    var nd = NET.nodes[nid];
+    return {kind:'node', nid:nid, lat:nd.lat, lng:nd.lng};
+  }
+  // Build one leg from anchor `from` to anchor `to`, appending
+  // geometry and profile points. `noExitEnd` is the end of from's
+  // edge the train arrived through: leaving that way again means
+  // reversing out of the platform, so it carries a large penalty
+  // (paid only when nothing else connects). Returns the end of to's
+  // edge the train entered through ('a'/'b'), or null for a node
+  // anchor; returns false when the leg cannot be routed.
+  function appendLeg(from, to, legIdx, noExitEnd){
+    var fromS = P[legIdx-1].s, toS = P[legIdx].s;
+    prevOrigSingle = false;
+    // Both anchors on the same edge: run straight along it between
+    // the two points (the twin entries of one station complex whose
+    // platforms share a point land here, among others).
+    if(from.kind==='pt' && to.kind==='pt' && from.eid===to.eid){
+      appendPartial(NET.edges[from.eid], from.along, to.along);
+      // The train entered this stop along the edge itself — unless
+      // the two points are practically the same spot (the twin
+      // entries of one station complex share their platform point:
+      // the train never entered through either end, so no end is a
+      // "reversal" for the next leg and both stay free).
+      if(Math.abs(to.along - from.along) <= 5) return null;
+      return (to.along>=from.along) ? 'a' : 'b';
+    }
+    // Exit options: leave `from` — directly when it is a node, or via
+    // either end of its platform edge when it is a placed point.
+    var exits = [];
+    if(from.kind==='node') exits.push({node:from.nid, len:0, end:null, pen:0});
+    else {
+      var EF = NET.edges[from.eid];
+      ['a','b'].forEach(function(end){
+        var dEnd = end==='a' ? 0 : EF.total;
+        exits.push({node:(end==='a' ? EF.a : EF.b), len:Math.abs(from.along-dEnd), end:end,
+          pen:(noExitEnd && end===noExitEnd) ? 100000 : 0});
+      });
+    }
+    // Entry options: reach `to` — directly when it is a node, or via
+    // either end of its platform edge.
+    var entries = [];
+    if(to.kind==='node') entries.push({node:to.nid, len:0, end:null});
+    else {
+      var ET = NET.edges[to.eid];
+      ['a','b'].forEach(function(end){
+        var dEnd = end==='a' ? 0 : ET.total;
+        entries.push({node:(end==='a' ? ET.a : ET.b), len:Math.abs(to.along-dEnd), end:end});
+      });
+    }
+    // Cheapest combination: one Dijkstra run per exit option (seeded
+    // with the platform edge the train is leaving, so the turn at the
+    // exit node is judged like any other), then every entry option is
+    // priced from that run.
+    var best = null;
+    var targetNodes = entries.map(function(en2){ return en2.node; });
+    for(var xi=0; xi<exits.length; xi++){
+      var ex = exits[xi];
+      var dj = dijkstraFrom(ex.node, dir, from.kind==='pt' ? from.eid : null, targetNodes);
+      for(var yi=0; yi<entries.length; yi++){
+        var en = entries[yi];
+        var dd = dj.dist[en.node];
+        if(dd==null) continue;
+        var steps = pathSteps(dj, ex.node, en.node);
+        if(!steps) continue;
+        var cost = ex.len + ex.pen + dd + en.len, trunc = -1, si;
+        if(to.kind==='pt'){ for(si=0; si<steps.length; si++) if(steps[si].e===to.eid){ trunc = si; break; } }
+        if(trunc<0 && to.kind==='pt'){
+          // The train still has to turn off the last routed edge onto
+          // its platform edge at the entry node: that turn needs a
+          // point there too, exactly as inside the search.
+          if(steps.length>0 && !turnAllowed(en.node, steps[steps.length-1].e, to.eid)) continue;
+          if(steps.length===0 && from.kind==='pt' && ex.node===en.node && !turnAllowed(ex.node, from.eid, to.eid)) continue;
+        }
+        // Riding back across the edge the train just left (out one
+        // end, straight back over its own platform track) is worse
+        // than any honest alternative, including reversing out.
+        if(from.kind==='pt'){ for(si=0; si<steps.length; si++) if(steps[si].e===from.eid){ cost += 200000; break; } }
+        if(!best || cost<best.cost) best = {cost:cost, ex:ex, en:en, steps:steps, trunc:trunc};
+      }
+    }
+    if(!best) return false;
+    // Exit partial: from the anchor point to the exit end of its edge.
+    if(from.kind==='pt'){
+      var EF2 = NET.edges[from.eid];
+      appendPartial(EF2, from.along, best.ex.end==='a' ? 0 : EF2.total);
+    }
+    // If the middle path itself traverses the destination's platform
+    // edge, the train reaches the placed point during that traversal:
+    // truncate there instead of riding to the far end and coming back
+    // (the pass-through-and-reverse this rewrite exists to remove).
+    var upto = best.trunc>=0 ? best.trunc : best.steps.length;
+    for(var sj=0; sj<upto; sj++) appendStep(best.steps[sj], legIdx, fromS, toS);
+    if(best.trunc>=0){
+      var ET2 = NET.edges[to.eid], stp = best.steps[best.trunc];
+      appendPartial(ET2, stp.from===ET2.a ? 0 : ET2.total, to.along);
+      return stp.from===ET2.a ? 'a' : 'b';
+    }
+    // Entry partial: from the entry end of the platform edge to the point.
+    if(to.kind==='pt'){
+      var ET3 = NET.edges[to.eid];
+      appendPartial(ET3, best.en.end==='a' ? 0 : ET3.total, to.along);
+    }
+    return to.kind==='pt' ? best.en.end : null;
+  }
+  var anchors = [];
+  for(var ai=0; ai<P.length; ai++){
+    var anc = anchorOf(ai);
+    if(!anc) return done({ok:false, missing:P[ai].s});
+    anchors.push(anc);
+  }
+  var arriveEnd = null;
   for(var i=0;i<P.length;i++){
-    var s = P[i].s, nid = nodeByStation[s];
-    if(nid==null) return done({ok:false, missing:s});
-    var node = NET.nodes[nid];
-    // A platform placed on a track has its own point on the line: the
-    // train stops at that point, not at the station point itself.
-    var pInf = P[i].tk!=null ? platPosInfo(s, P[i].tk) : null;
-    var along = pInf ? pInf.along : 0;
+    var s = P[i].s;
     if(i===0){
-      pts.push([node.lat, node.lng]);
-      var adj0 = Math.max(0, dir===0 ? along : -along);
-      stopDist.push(adj0);
+      appendPts([[anchors[0].lat, anchors[0].lng]]);
+      stopDist.push(0);
       profP(0, platOffset(s, P[0].tk, dir));
-      if(adj0>0) profP(adj0, platOffset(s, P[0].tk, dir));
       profE(0, effElev(s));
     } else {
-      var path = findPathEdges(prevNode, nid);
-      if(!path) return done({ok:false, from:P[i-1].s, to:s});
-      legLaneK = 0;
-      for(var pi=0; pi<path.length; pi++){
-        var step = path[pi], E = pickLaneEdge(step);
-        var laneK = E.lane!=null ? E.lane*edgeFrame(E) : 0;
-        var epts = (E.a===step.from) ? E.pts : E.pts.slice().reverse();
-        var dBefore = cum[cum.length-1];
-        for(var k=1;k<epts.length;k++){
-          var p = epts[k], last = pts[pts.length-1];
-          if(last && Math.abs(last[0]-p[0])<1e-9 && Math.abs(last[1]-p[1])<1e-9) continue;
-          pts.push([p[0], p[1]]);
-          cum.push(cum[cum.length-1] + havM(last, p));
-        }
-        var dAfter = cum[cum.length-1];
-        routeSegs.push({d0:dBefore, d1:dAfter, laneK:laneK, lane:E.lane, single:!!E.single});
-        // Mid-leg the train sits on its own running line — the main
-        // track for its direction — wherever the routed geometry
-        // runs: the profile value is the running line's absolute
-        // offset minus the routed edge's lane, so a train routed
-        // over the opposite track's chain still runs on its own
-        // line, and only moves sideways to its platform inside the
-        // station's turnout zone. (Pinning the value to the routed
-        // edge instead made every train share whichever chain the
-        // search picked, e.g. Nobori trains running on the Kudari
-        // line between stations and only sliding into their own
-        // platform at the stop.)
-        if(E.total>400) profP((dBefore+dAfter)/2, E.lane!=null ? (runBase - laneK) : (E.single ? 0 : runBase));
-        legLaneK = laneK;
-        var toNode = NET.nodes[step.to];
-        if(step.to!==nid && toNode.kind==='st'){
-          var sb = pi>0 ? NET.edges[path[pi-1].e].single : false;
-          var absP = ((sb || E.single) && E.lane==null) ? 0 : platOffset(toNode.s, null, dir);
-          profP(dAfter, absP - laneK);
-          passFix.push({s:toNode.s, d:profD[profD.length-1], abs:absP, leg:i, idx:profD.length-1});
-          profE(dAfter, effElev(toNode.s));
-        }
+      var res = appendLeg(anchors[i-1], anchors[i], i, arriveEnd);
+      if(res===false) return done({ok:false, from:P[i-1].s, to:s});
+      arriveEnd = res;
+      var stopD = cum[cum.length-1];
+      var adj = stopD;
+      if(anchors[i].kind==='node' && P[i].tk!=null){
+        // The platform has a placed point but it is not on any track:
+        // fall back to stopping shifted from the station point toward
+        // the placed point along the line, as before.
+        var pInf = platPosInfo(s, P[i].tk);
+        if(pInf) adj = Math.min(stopD + 250, Math.max(stopD - 250, stopD + (dir===0 ? pInf.along : -pInf.along)));
       }
-      var nodeD = cum[cum.length-1];
-      var adj = nodeD + (dir===0 ? along : -along);
       adj = Math.max(adj, stopDist[stopDist.length-1] + 1);
-      if(adj > nodeD + 250) adj = nodeD + 250;
       stopDist.push(adj);
       profP(adj, platOffset(s, P[i].tk, dir) - legLaneK);
-      profE(nodeD, effElev(s));
+      profE(stopD, effElev(s));
     }
-    prevNode = nid;
   }
   // Geometric centring pass: whatever the lane/frame arithmetic above
   // produced, force the lateral profile at every stop — and at every
@@ -1870,6 +2208,15 @@ function buildWire(){
     var E = NET.edges[eid];
     var aN = NET.nodes[E.a], bN = NET.nodes[E.b];
     if(!aN || !bN) continue;
+    // A crossover link shorter than ~5 m is not running track: it is
+    // the logical connector created when one track of a double-track
+    // end got its own node (detachLaneEnd), tying that end back to
+    // the shared node so routes through the end keep working. Drawn
+    // as track it is just a tiny diagonal tick at both ends of every
+    // station — the two real tracks are drawn from their own geometry
+    // right up to their ends, so nothing is lost by leaving the link
+    // itself off the map. It stays visible (dashed) in the editor.
+    if(E.xover && (E.total || 0) < 5) continue;
     var eA = aN.kind==='st' ? effElev(aN.s) : (bN.kind==='st' ? effElev(bN.s) : 0);
     var eB = bN.kind==='st' ? effElev(bN.s) : (aN.kind==='st' ? effElev(aN.s) : 0);
     var zone = zoneOf(eA, eB);
@@ -2130,12 +2477,17 @@ function makeMarker(tr){
 }
 // One car body as a geographic rectangle: 20 m long, centred at path
 // distance D, aligned with the track tangent there.
-function carFeature(vp, D, col, tidx, sel){
+function carFeature(vp, D, col, tidx, sel, fixedO){
   var cp = pathPoint(vp, D);
   // Lateral shift onto the track this train is assigned to (fixed frame,
   // converted into the travel frame), and the rail height there:
   // negative underground, positive on the viaduct (3D extrusion b..h).
-  var oT = profAt(vp.profD, vp.profO, D) * vp.frameSign;
+  // While the train stands at a station the caller passes fixedO (the
+  // centre car's offset) so every car of the formation takes the same
+  // lateral position and the whole train sits on its platform track,
+  // instead of straddling the turnout transition — front cars on one
+  // track, rear cars on the next.
+  var oT = (fixedO!=null ? fixedO : profAt(vp.profD, vp.profO, D)) * vp.frameSign;
   var el = profAt(vp.profED, vp.profEV, D);
   var hl = CAR_LEN/2, hw = CAR_HALF_W;
   var kx = 111320*Math.cos(cp.lat*Math.PI/180), ky = 111320;
@@ -2184,8 +2536,9 @@ function updateTrains(){
     // One polygon per car, each centred on the track at its own distance
     // behind the train's front, so the formation bends with the track.
     var cars = carsFor(tr), col = typeCol(tr), sel = (tr===selTrain) ? 1 : 0;
+    var fixedO = st.at>=0 ? profAt(st.vp.profD, st.vp.profO, st.C) : null;
     for(var k=0;k<cars;k++){
-      feats.push(carFeature(st.vp, st.C + st.len/2 - (k*CAR_PITCH + CAR_LEN/2), col, i, sel));
+      feats.push(carFeature(st.vp, st.C + st.len/2 - (k*CAR_PITCH + CAR_LEN/2), col, i, sel, fixedO));
     }
   }
   markers.forEach(function(rec, tr){
@@ -2502,13 +2855,13 @@ function currentLayout(){
   var nodesOut = [], edgesOut = [];
   if(ED.net){
     for(var nid in ED.net.nodes){ var nd = ED.net.nodes[nid]; nodesOut.push({id:nid, kind:nd.kind, station:(nd.kind==='st' ? nd.s : null), lat:nd.lat, lng:nd.lng}); }
-    for(var eid in ED.net.edges){ var eg = ED.net.edges[eid]; var eo = {id:eid, a:eg.a, b:eg.b, single:!!eg.single, pts:eg.pts}; if(eg.lane!=null) eo.lane = eg.lane; if(eg.xover){ eo.xover = true; if(eg.xA) eo.xa = eg.xA; if(eg.xB) eo.xb = eg.xB; } edgesOut.push(eo); }
+    for(var eid in ED.net.edges){ var eg = ED.net.edges[eid]; var eo = {id:eid, a:eg.a, b:eg.b, single:!!eg.single, pts:eg.pts}; if(eg.lane!=null) eo.lane = eg.lane; if(eg.xover){ eo.xover = true; if(eg.xA) eo.xa = eg.xA; if(eg.xB) eo.xb = eg.xB; if(eg.repair) eo.repair = true; } edgesOut.push(eo); }
   }
   return {
     format: 'fukuchika-track-layout',
     version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:"j"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。stations[s].platPos は、番線ごとに線路の上に置いたホームの点（{番線インデックス: [緯度, 経度]}）で、列車はその番線を使うとき駅の点ではなくその点に停まります（platPos がある番線の tracks の offset は、その点から求めた横位置です）。同じ駅名のエントリが2つある駅（中洲川端）では番線設定（platPos と tracks）が両エントリで共有され、片方の編集がもう片方にも自動で反映されます。読み込み時に、配置済みの駅同士が線路でつながっていない区間があると、最も近いノード同士を xover の渡り線で仮につなぎます（repairConnectivity）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:"j"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。この連絡線は長さ5m未満で、線路そのものではないため地図の通常表示には描かれません（線路エディタでは破線で表示され、選択すると説明と削除ボタンが出ます）。読み込み時に線路が切れていた区間を仮につないだ連絡線には repair:true が付き、エディタで区別できます。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。stations[s].platPos は、番線ごとに線路の上に置いたホームの点（{番線インデックス: [緯度, 経度]}）で、列車はその番線を使うとき駅の点ではなくその点に停まります（platPos がある番線の tracks の offset は、その点から求めた横位置です）。同じ駅名のエントリが2つある駅（中洲川端）では番線設定（platPos と tracks）が両エントリで共有され、片方の編集がもう片方にも自動で反映されます。読み込み時に、配置済みの駅同士が線路でつながっていない区間があると、最も近いノード同士を xover の渡り線で仮につなぎます（repairConnectivity）。',
     stationNames: TRAINDATA.stations.slice(),
     network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
@@ -2578,6 +2931,7 @@ function repairConnectivity(){
       var na = nodes[best.a], nb = nodes[best.b];
       var lid = addNetEdge(best.a, best.b, [[na.lat, na.lng], [nb.lat, nb.lng]], true);
       ED.net.edges[lid].xover = true;
+      ED.net.edges[lid].repair = true;   // tagged so the editor can say what it is (and it round-trips through export)
       var mid = [(na.lat + nb.lat)/2, (na.lng + nb.lng)/2], bn = null, bd = Infinity;
       for(var nid3 in nodes){
         var nd3 = nodes[nid3];
@@ -2604,7 +2958,7 @@ function loadLayoutData(L){
         if(!e || !e.id || !net.nodes[e.a] || !net.nodes[e.b] || !e.pts || !e.pts.length) return;
         var ne2 = {id:e.id, a:e.a, b:e.b, single:!!e.single, pts:e.pts.map(function(p){ return [+p[0], +p[1]]; })};
         if(e.lane!=null) ne2.lane = +e.lane;
-        if(e.xover){ ne2.xover = true; if(e.xa) ne2.xA = [+e.xa[0], +e.xa[1]]; if(e.xb) ne2.xB = [+e.xb[0], +e.xb[1]]; }
+        if(e.xover){ ne2.xover = true; if(e.xa) ne2.xA = [+e.xa[0], +e.xa[1]]; if(e.xb) ne2.xB = [+e.xb[0], +e.xb[1]]; if(e.repair) ne2.repair = true; }
         net.edges[e.id] = ne2;
         var mm = String(e.id).match(/(\d+)$/); if(mm) net.nextE = Math.max(net.nextE, +mm[1]+1);
       });
@@ -2945,7 +3299,18 @@ function placePlatAt(ll){
 // the old way — points the "station frame" tens of degrees away from
 // the arriving track at curved stations (e.g. Hatae), which made the
 // platform-centring correction shove trains metres sideways.
+var stationTangentCache = {}, stationTangentVer = -1;
 function stationTangent(s){
+  // Memoised per network version: the tangent depends only on the
+  // station's incident edges, and the centring pass asks for it for
+  // every stop of every train.
+  if(stationTangentVer !== netVer){ stationTangentCache = {}; stationTangentVer = netVer; }
+  if(s in stationTangentCache) return stationTangentCache[s];
+  var r = stationTangentRaw(s);
+  stationTangentCache[s] = r;
+  return r;
+}
+function stationTangentRaw(s){
   var nid = nodeByStation[s];
   if(nid==null || !ED.net) return null;
   var N = ED.net.nodes[nid];
@@ -3477,7 +3842,7 @@ function edFeatures(){
   if(!ED.net) return feats;
   for(var eid in ED.net.edges){
     var E = ED.net.edges[eid];
-    feats.push({type:'Feature', properties:{kind:'e', id:eid, sel:(eid===edSelEdge ? 1 : 0)}, geometry:{type:'LineString', coordinates: E.pts.map(function(p){ return [p[1], p[0]]; })}});
+    feats.push({type:'Feature', properties:{kind:'e', id:eid, sel:(eid===edSelEdge ? 1 : 0), x:(E.xover ? 1 : 0)}, geometry:{type:'LineString', coordinates: E.pts.map(function(p){ return [p[1], p[0]]; })}});
     for(var i=1;i+1<E.pts.length;i++) feats.push({type:'Feature', properties:{kind:'v', e:eid, idx:i}, geometry:{type:'Point', coordinates:[E.pts[i][1], E.pts[i][0]]}});
   }
   for(var nid in ED.net.nodes){
@@ -3533,7 +3898,11 @@ function refreshEdSource(){
 function addEdLayers(){
   if(!map || edOnMap) return;
   map.addSource('ed-src', {type:'geojson', data:{type:'FeatureCollection', features:edFeatures()}});
-  map.addLayer({id:'ed-line', type:'line', source:'ed-src', filter:['==',['get','kind'],'e'], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':['case',['==',['get','sel'],1],'#dc2626','#d97706'], 'line-width':['case',['==',['get','sel'],1],4.5,3], 'line-opacity':0.9}});
+  map.addLayer({id:'ed-line', type:'line', source:'ed-src', filter:['all',['==',['get','kind'],'e'],['!=',['get','x'],1]], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':['case',['==',['get','sel'],1],'#dc2626','#d97706'], 'line-width':['case',['==',['get','sel'],1],4.5,3], 'line-opacity':0.9}});
+  // Crossovers and connector links are drawn dashed and grey-blue so
+  // they can never be mistaken for running track (a real 渡り線, a
+  // station cross-link, an end link, or an import-repair bridge).
+  map.addLayer({id:'ed-xover', type:'line', source:'ed-src', filter:['all',['==',['get','kind'],'e'],['==',['get','x'],1]], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':['case',['==',['get','sel'],1],'#dc2626','#64748b'], 'line-width':['case',['==',['get','sel'],1],4,2.4], 'line-dasharray':[1.6,1.3], 'line-opacity':0.95}});
   map.addLayer({id:'ed-draw', type:'line', source:'ed-src', filter:['==',['get','kind'],'dl'], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#d97706','line-width':3,'line-dasharray':[2,1.5],'line-opacity':0.95}});
   map.addLayer({id:'ed-vert', type:'circle', source:'ed-src', filter:['==',['get','kind'],'v'], paint:{'circle-radius':5,'circle-color':'#ffffff','circle-stroke-color':'#d97706','circle-stroke-width':2}});
   map.addLayer({id:'ed-dp', type:'circle', source:'ed-src', filter:['==',['get','kind'],'dp'], paint:{'circle-radius':5,'circle-color':'#d97706','circle-stroke-color':'#ffffff','circle-stroke-width':2}});
@@ -3546,7 +3915,7 @@ function addEdLayers(){
 }
 function edSetVis(){
   if(!map || !edOnMap) return;
-  ['ed-line','ed-draw','ed-vert','ed-dp','ed-j','ed-st','ed-ph','ed-snap'].forEach(function(id){ try{ map.setLayoutProperty(id, 'visibility', edOpen ? 'visible' : 'none'); }catch(e){} });
+  ['ed-line','ed-xover','ed-draw','ed-vert','ed-dp','ed-j','ed-st','ed-ph','ed-snap'].forEach(function(id){ try{ map.setLayoutProperty(id, 'visibility', edOpen ? 'visible' : 'none'); }catch(e){} });
 }
 // Hover indicator in the draw tool: a ring on whatever the next tap
 // would snap to (a node, or a point on an existing edge).
@@ -3701,7 +4070,7 @@ function regEdHandlers(){
     // move tool: select a station or an edge
     var fs2 = queryEd(e.point, ['ed-st']);
     if(fs2){ selectEdStation(+fs2[0].properties.s, false); return; }
-    var fs3 = queryEd(e.point, ['ed-line']);
+    var fs3 = queryEd(e.point, ['ed-line','ed-xover']);
     if(fs3){ edSelEdge = fs3[0].properties.id; renderEdgeBody(); refreshEdSource(); return; }
     var fs4 = queryEd(e.point, ['ed-j']);
     if(fs4){ showToast('分岐点です。ドラッグで移動、「削除」ツールで取り除けます'); }
@@ -3743,7 +4112,7 @@ function delClick(e){
     showToast('分岐点を削除し、線路をつなぎ直しました');
     return;
   }
-  var fs4 = queryEd(e.point, ['ed-line']);
+  var fs4 = queryEd(e.point, ['ed-line','ed-xover']);
   if(fs4){
     var eid = fs4[0].properties.id;
     delete ED.net.edges[eid];
@@ -3846,8 +4215,16 @@ function renderEdgeBody(){
   sec.classList.remove('hide');
   function nm(nid){ var n = ED.net.nodes[nid]; if(!n) return '？'; return n.kind==='st' ? TRAINDATA.stations[n.s] : '分岐点'; }
   if(E.xover){
-    body.innerHTML = '<p class="ed-note">' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + ' の渡り線です（複線の上下の線路をつなぐ分岐）。</p>'
-      + '<div class="ed-row"><button class="legend-btn" id="edEdgeDel" type="button">この渡り線を削除</button></div>';
+    var xNote;
+    if(E.repair){
+      xNote = 'これは、レイアウト読み込み時に線路がつながっていなかったため自動で仮につないだ連絡線です（' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + '）。本物の線路を敷いて置き換えたら、これは削除してください。';
+    } else if((E.total || 0) < 5){
+      xNote = 'これは渡り線ではなく、複線の端から線1本だけを伸ばしたときにできる短い連絡線です（' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + '、約 ' + (E.total || 0).toFixed(1) + 'm）。伸ばした線の端と元の共有の端点をつないで、列車の進路が切れないようにするためのもので、地図（通常表示）には描かれません。消すと、その線の先の進路が切れる場合があります。';
+    } else {
+      xNote = escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + ' の渡り線です（複線の上下の線路をつなぐ分岐）。';
+    }
+    body.innerHTML = '<p class="ed-note">' + xNote + '</p>'
+      + '<div class="ed-row"><button class="legend-btn" id="edEdgeDel" type="button">' + (E.repair ? 'この仮の連絡線を削除' : ((E.total || 0) < 5 ? 'この連絡線を削除' : 'この渡り線を削除')) + '</button></div>';
     return;
   }
   if(E.lane!=null){
