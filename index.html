@@ -2162,7 +2162,7 @@ function currentLayout(){
     format: 'fukuchika-track-layout',
     version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:"j"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
     stationNames: TRAINDATA.stations.slice(),
     network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
@@ -2521,8 +2521,44 @@ function nodeLabel(nid){
 // What a tap in the draw tool connects to: a nearby station/junction
 // node, or a point on an existing edge (which then gets split there,
 // so new track can branch off the middle of a line). Null on open map.
+// The end of ONE track of a double-track stretch: the two tracks of a
+// pair share their end node (which sits between them), so snapping to
+// the node alone can never start a line from either track — the pair's
+// end behaves like a single track. When a tap lands near a track's own
+// end point (on the track itself, offset from the shared node), that
+// specific track end is the snap target instead. Station nodes are
+// excluded: at a station both tracks keep sharing the station node,
+// which the platform logic hangs off.
+function snapTrackEnd(pt){
+  if(!map || !ED.net) return null;
+  var best = null;
+  for(var eid in ED.net.edges){
+    var E = ED.net.edges[eid];
+    if(!E || E.xover || E.lane==null || !E.pts || E.pts.length<2) continue;
+    for(var w=0; w<2; w++){
+      var N = ED.net.nodes[w===0 ? E.a : E.b];
+      if(!N || N.kind==='st') continue;
+      var endPt = w===0 ? E.pts[0] : E.pts[E.pts.length-1];
+      var pr = map.project([endPt[1], endPt[0]]);
+      var d = Math.hypot(pr.x-pt.x, pr.y-pt.y);
+      if(d<=26 && (!best || d<best.d)) best = {e:eid, end:(w===0 ? 'a' : 'b'), pt:endPt, d:d};
+    }
+  }
+  return best;
+}
 function snapTarget(e, ll){
+  var te = snapTrackEnd(e.point);
   var nid = snapNode(e.point, 30);
+  if(te){
+    if(nid){
+      // The shared node wins only when the tap is clearly on the node
+      // itself; near a track end, that one track is the target.
+      var N = ED.net.nodes[nid];
+      var prN = map.project([N.lng, N.lat]);
+      if(Math.hypot(prN.x - e.point.x, prN.y - e.point.y) + 6 < te.d) return {node:nid};
+    }
+    return {trackEnd:te};
+  }
   if(nid) return {node:nid};
   var best = nearestEdgePoint(ll);
   if(best){
@@ -2530,6 +2566,34 @@ function snapTarget(e, ll){
     if(Math.hypot(pr.x - e.point.x, pr.y - e.point.y) <= 26) return {edge:best.e, pt:best.pt, along:best.along};
   }
   return null;
+}
+// laneSnapInfo for a track-end snap, captured BEFORE the end is
+// detached (detaching changes the edge's node pair).
+function trackEndInfo(te){
+  var E = ED.net.edges[te.e]; if(!E) return null;
+  return {edge:te.e, lane:E.lane, along:(te.end==='a' ? 0 : (E.total || 0)), total:E.total || 0, a:E.a, b:E.b, pt:te.pt, pars:parallelEdges(te.e)};
+}
+// Give one track of a double-track pair its own end node, sitting on
+// the track at its end point, so a line can be extended from that
+// track alone. The shared node keeps the other track (and everything
+// else) and stays connected to the new node by a short crossover-style
+// link, so train routes through the end keep working. Idempotent:
+// when the track's end already has its own node, that node is
+// returned. Junction ends only — station nodes are never detached.
+function detachLaneEnd(eid, which){
+  var E = ED.net.edges[eid]; if(!E || E.lane==null || E.xover) return null;
+  var endPt = which==='a' ? E.pts[0] : E.pts[E.pts.length-1];
+  var shared = which==='a' ? E.a : E.b;
+  var SN = ED.net.nodes[shared]; if(!SN) return null;
+  if(SN.kind==='st') return null;
+  if(havM([SN.lat, SN.lng], endPt) < 0.05) return shared;   // already has its own node on the track
+  var nid = 'n' + (ED.net.nextN++);
+  ED.net.nodes[nid] = {id:nid, kind:'j', s:null, lat:endPt[0], lng:endPt[1]};
+  if(which==='a') E.a = nid; else E.b = nid;
+  var lid = addNetEdge(nid, shared, [endPt, [SN.lat, SN.lng]], true);
+  ED.net.edges[lid].xover = true;
+  refreshNet();
+  return nid;
 }
 // Which track of a double-track stretch a snap landed on, captured
 // BEFORE the edge is split (splitting replaces the edge id). Used to
@@ -2612,12 +2676,27 @@ function tryScissors(a, b){
   return 1;
 }
 function beginStroke(snap, ll){
-  edStroke = {pts:[], startNode:null, endNode:null, startSplit:null, startInfo:laneSnapInfo(snap), endInfo:null};
+  edStroke = {pts:[], startNode:null, endNode:null, startSplit:null, startInfo:laneSnapInfo(snap), endInfo:null, startLaneShift:null, endLaneShift:null};
   if(snap && snap.node){
     var n = ED.net.nodes[snap.node];
     edStroke.startNode = snap.node;
     edStroke.pts = [[n.lat, n.lng]];
     showToast(nodeLabel(snap.node) + 'から線路を引きます');
+  } else if(snap && snap.trackEnd){
+    // Starting from the end of ONE track of a double-track stretch:
+    // detach that track's end onto its own junction (sitting on the
+    // track), so the new line continues this track alone instead of
+    // starting from the shared point between the two tracks.
+    var teS = snap.trackEnd;
+    var infoS = trackEndInfo(teS);
+    var nidS = detachLaneEnd(teS.e, teS.end);
+    if(nidS){
+      edStroke.startNode = nidS;
+      edStroke.startInfo = infoS;
+      edStroke.startLaneShift = infoS ? infoS.lane : null;
+      edStroke.pts = [teS.pt];
+      showToast(laneSideLabel(ED.net.edges[teS.e]) + 'の端から線路を引きます');
+    } else edStroke.pts = [ll];
   } else if(snap && snap.edge){
     // Snapping to a track means snapping to that one single track —
     // on a double-track stretch the tap lands on whichever of the two
@@ -2642,6 +2721,17 @@ function drawClick(e, ll){
   if(!edStroke){
     beginStroke(snap, ll);
   } else {
+    if(snap && snap.trackEnd){
+      var teE2 = snap.trackEnd;
+      var infoE2 = trackEndInfo(teE2);
+      var nidE2 = detachLaneEnd(teE2.e, teE2.end);
+      if(nidE2){
+        if(nidE2===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
+        edStroke.endInfo = infoE2;
+        edStroke.endLaneShift = infoE2 ? infoE2.lane : null;
+        edStroke.endNode = nidE2; finishStroke(); return;
+      }
+    }
     if(snap && snap.node){
       if(snap.node===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
       edStroke.endInfo = laneSnapInfo(snap);
@@ -2678,6 +2768,22 @@ function finishStroke(){
     // edge with its own geometry. The ends keep their offset — the
     // two tracks stay parallel to the very end instead of fanning
     // into the end nodes and turning into a single line there.
+    // When the stroke starts or ends on ONE track of an existing
+    // double-track pair (a detached track end), centre the new pair
+    // on that track, so the matching side continues the existing
+    // track exactly instead of straddling it.
+    function centreOn(idx, lane){
+      if(lane==null || ep.length<2) return;
+      var p = ep[idx], q = idx===0 ? ep[1] : ep[ep.length-2];
+      var kx = 111320*Math.cos(p[0]*Math.PI/180);
+      var tx = (q[1]-p[1])*kx, ty = (q[0]-p[0])*111320, tl = Math.hypot(tx, ty);
+      if(!(tl>0)) return;
+      tx/=tl; ty/=tl;
+      if(idx!==0){ tx=-tx; ty=-ty; }   // travel tangent (a→b) at the far end
+      ep[idx] = [+(p[0] - tx*lane/111320).toFixed(6), +(p[1] + ty*lane/kx).toFixed(6)];
+    }
+    centreOn(0, edStroke.startLaneShift);
+    if(edStroke.endNode) centreOn(ep.length-1, edStroke.endLaneShift);
     [RUN_HALF, -RUN_HALF].forEach(function(off){
       var lp = offsetPolyline(ep, off, 30);
       addNetEdge(a, b, lp, true, off);
@@ -2747,7 +2853,7 @@ function updateDrawUI(){
   } else if(edStroke){
     info.textContent = '頂点 ' + edStroke.pts.length + ' 点（' + (edPattern==='single' ? '単線' : '複線＝単線×2本') + '）。ドラッグでなぞるか、タップで点を追加。終点で駅・分岐点・線路をタップするか、「線路を確定」を押してください。';
   } else {
-    info.textContent = (edPattern==='single' ? '単線' : '複線（単線×2本）') + 'を引きます。ドラッグでなぞるとカーブを描けます（離すと確定）。タップで点を打つ引き方もできます。駅・分岐点・線路の近くでは、その線路1本に吸着してつながります。' + (edPattern==='single' ? '複線区間の中で片方の線からもう片方の線へ斜めに引くと、両渡り分岐（ハサミ状の2本の渡り線）になります。' : '複線は終わりまで二本平行のまま引かれます。');
+    info.textContent = (edPattern==='single' ? '単線' : '複線（単線×2本）') + 'を引きます。ドラッグでなぞるとカーブを描けます（離すと確定）。タップで点を打つ引き方もできます。駅・分岐点・線路の近くでは、その線路1本に吸着してつながります。複線の端では、二本の線それぞれの端に吸着して、その線一本だけから線を伸ばせます。' + (edPattern==='single' ? '複線区間の中で片方の線からもう片方の線へ斜めに引くと、両渡り分岐（ハサミ状の2本の渡り線）になります。' : '複線は終わりまで二本平行のまま引かれます。');
   }
 }
 // ---------- Crossovers (渡り線) ----------
@@ -2760,6 +2866,10 @@ function updateDrawUI(){
 // offset-endpoint diagonals.)
 function xoverClick(e, ll){
   var snap = snapTarget(e, ll);
+  if(snap && snap.trackEnd){
+    var teX = snap.trackEnd, EX = ED.net.edges[teX.e];
+    snap = {edge:teX.e, pt:teX.pt, along:(teX.end==='a' ? 0 : (EX ? (EX.total || 0) : 0))};
+  }
   if(!snap || !snap.edge){ showToast('複線の線路の上をタップしてください'); return; }
   var E = ED.net.edges[snap.edge];
   if(!E) return;
@@ -3052,7 +3162,13 @@ function regEdHandlers(){
       if(dd.active && edStroke){
         var llU = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
         var snapU = snapTarget(e, llU);
-        if(snapU && snapU.node){
+        if(snapU && snapU.trackEnd){
+          var teU = snapU.trackEnd;
+          var infoTU = trackEndInfo(teU);
+          var nidTU = detachLaneEnd(teU.e, teU.end);
+          if(nidTU && nidTU!==edStroke.startNode){ edStroke.endInfo = infoTU; edStroke.endLaneShift = infoTU ? infoTU.lane : null; edStroke.endNode = nidTU; finishStroke(); }
+          else { cancelStroke(); showToast('始点には戻れません。別の終点を選んでください'); }
+        } else if(snapU && snapU.node){
           if(snapU.node!==edStroke.startNode){ edStroke.endInfo = laneSnapInfo(snapU); edStroke.endNode = snapU.node; finishStroke(); }
           else { cancelStroke(); showToast('始点には戻れません。別の終点を選んでください'); }
         } else if(snapU && snapU.edge){
@@ -3115,6 +3231,7 @@ function regEdHandlers(){
     var snap = snapTarget(e, ll);
     if(!snap) setHoverSnap(null);
     else if(snap.node){ var N = ED.net.nodes[snap.node]; setHoverSnap(N ? [N.lng, N.lat] : null); }
+    else if(snap.trackEnd) setHoverSnap([snap.trackEnd.pt[1], snap.trackEnd.pt[0]]);
     else setHoverSnap([snap.pt[1], snap.pt[0]]);
   });
   map.on('dblclick', function(e){
@@ -3152,7 +3269,7 @@ function delClick(e){
 // ---------- Editor panel ----------
 var ED_HINTS = {
   move: '丸い頂点をドラッグすると線路の形を変えられます。大きな丸は駅（ドラッグで駅ごと移動）、オレンジの丸は分岐点です。駅の丸をタップすると下の設定がその駅に切り替わり、線路をタップすると区間の設定が出ます。変更はその場で列車の走行に反映されます。',
-  draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線はシティーズスカイライン式で、ドラッグでなぞるとプレビューを見ながらカーブを描けて、離すと線路になります。タップで頂点を打っていく引き方もできます。駅・分岐点・既存の線路の近くでは吸着してつながります。複線に吸着するときは、中心ではなく二本のうち近い方の一本に吸着します（複線は単線を二本並べたものとして扱います）。複線の線路は終わりまで二本のまま平行に引かれます（端で一本に寄りません）。終点で接続先をタップするか、「線路を確定」でも確定できます（ダブルクリックでも確定）。両渡りは、複線区間の中で単線パターンで片方の線からもう片方の線へ斜めに引くと、ハサミ状の2本の渡り線として作れます。渡り線パターンで複線の線路の上に2点をタップして作る方法もあります。',
+  draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線はシティーズスカイライン式で、ドラッグでなぞるとプレビューを見ながらカーブを描けて、離すと線路になります。タップで頂点を打っていく引き方もできます。駅・分岐点・既存の線路の近くでは吸着してつながります。複線に吸着するときは、中心ではなく二本のうち近い方の一本に吸着します（複線は単線を二本並べたものとして扱います）。複線の線路は終わりまで二本のまま平行に引かれます（端で一本に寄りません）。終点で接続先をタップするか、「線路を確定」でも確定できます（ダブルクリックでも確定）。両渡りは、複線区間の中で単線パターンで片方の線からもう片方の線へ斜めに引くと、ハサミ状の2本の渡り線として作れます。渡り線パターンで複線の線路の上に2点をタップして作る方法もあります。複線の端では、二本の線のそれぞれの端に吸着できます：端の線の上をタップして引き始めると、その線一本の端に分岐点ができて、そこからその線の続きだけを伸ばせます（もう一本は端の共有点に残り、短い連絡線でつながったままなので列車の進路は切れません）。複線パターンで線一本の端から引くと、新しい複線はその線に合う側がまっすぐつながります。',
   place: '下の「駅の設定」のリストで駅名と「配置する番線」を選んでから、線路の上をタップすると、その駅・その番線の点がタップした線路（複線ならタップした側の一本）の上に置かれます。線路はその位置で分かれて駅が組み込まれ、もう一方の線路にも同じ位置に分岐点ができて駅とつながるので、上下どちらの列車もその駅を通る進路を取ります。配置済みの駅を選んで別の線路をタップすると引っ越します。',
   plat: '駅を選ぶと、その駅の番線のハンドル（青い丸）が地図に出ます。ハンドルを線路の横方向へドラッグすると、その番線の位置が変わります。名前・数値での設定と番線の追加・削除は下の「駅の設定」からもできます。',
   add: '線路の近くをタップすると、その位置に頂点を追加します。頂点を増やすとカーブを細かく描けます。',
