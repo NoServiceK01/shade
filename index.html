@@ -282,6 +282,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
 .ed-trow .ed-tname{flex:1;min-width:0;min-height:36px;border:1px solid var(--border);background:var(--panel2);color:var(--text);border-radius:8px;padding:4px 8px;font-weight:600}
 .ed-trow .ed-toff{width:78px;min-height:36px;border:1px solid var(--border);background:var(--panel2);color:var(--text);border-radius:8px;padding:4px 6px;font-variant-numeric:tabular-nums}
 .ed-trow .ed-tdel{min-height:36px;flex-shrink:0}
+.ed-chip{width:16px;height:16px;border-radius:50%;flex-shrink:0;border:2px solid #fff;box-shadow:0 0 0 1px var(--border)}
 .ed-unit{font-size:12px;color:var(--muted);font-weight:700}
 
 </style>
@@ -309,7 +310,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
     <label class="toggle"><input type="checkbox" id="chkXray" checked> 3Dで地下の列車を見せる</label>
     <span style="font-size:12px;color:var(--muted)">オンにすると、3D表示で地図と建物が半透明になり、地表の下を走る地下区間の列車が見えます（地表にも列車のシルエットを表示）。</span>
   </div>
-  <div style="margin-top:8px;font-size:12px;color:var(--muted);line-height:1.6">列車は、線路エディタで敷いた配線（線路・駅・番線）の上を、停車駅までの進路を計算して走り、各駅でその番線の線路（ホーム）へ入ります。3D表示では地下区間（地表の下）と高架区間（高架の上）も再現します（高さは目安：地下 −13m・高架 +6.5m）。配線は下のバーの「線路エディタ」から一から引き直せます。</div>
+  <div style="margin-top:8px;font-size:12px;color:var(--muted);line-height:1.6">列車は、線路エディタで敷いた配線（線路・駅・番線）の上を、停車駅までの進路を計算して走り、各駅でその番線の線路（ホーム）へ入ります。線路は全線地上（高さ0m）が基本で、駅ごとに高さを変えた場合だけ3D表示で地下・高架も再現します。番線は線路の上に置いて設定し、地図上では番線ごとに色分けされた番号バッジで見分けられます。配線は下のバーの「線路エディタ」から一から引き直せます。</div>
   <div class="settings-status">
     <div class="loadbar" id="loadbar"><i></i></div>
     <div class="status" id="status">地図を読み込んでいます…</div>
@@ -421,6 +422,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
     <div class="ed-note" id="edNetStatus">読み込み中…</div>
     <div class="ed-row">
       <button class="btn btn-sm" id="edClear" type="button">配線を一から引き直す</button>
+      <button class="btn btn-sm" id="edGround" type="button">全線を地上にする（高さ0）</button>
     </div>
     <p class="ed-note">全部消すと列車は走れなくなります。「線路を敷く」で線路を引き、「駅を置く」で線路の上に駅を配置し、「番線」で各駅のホームを設定すると、列車が進路を計算して走ります。</p>
   </div>
@@ -1191,19 +1193,15 @@ prepPath(TRACKPATH.main); prepPath(TRACKPATH.hako);
 // connected, the train cannot run (the editor's status says how many).
 // The default network is built from the OSM track paths and the file's
 // 番線 data, but the user can erase it and lay a new one from scratch
-// in the track editor. Elevation (for 3D; approximate, for the
-// prototype): the subway runs underground at -13 m, Meinohama and the
-// Itoshima viaduct section of the Chikuhi line run at +6.5..7 m, the
-// rest at grade.
+// in the track editor. Elevation (for 3D): the whole line is at
+// ground level (0 m) by default — the user's layout is flat. A
+// station's height can still be changed per station in the editor,
+// and "全線を地上にする" flattens everything back to 0.
 var TRACK_SPACING = 3.8;   // m between adjacent track centres at stations
 var RUN_HALF = 1.9;        // m from the centre line to each running line
 var ST_ELEV = [
-  -13,-13,-13,-13,-13,-13,-13,                    // Hakozaki line: underground
-  -13,-13,-13,-13,-13,-13,-13,-13,-13,-13,-13,-13, // Airport line: underground (to Muromi)
-  7,                                              // Meinohama: elevated station
-  0,0,                                            // Shimoyamamon, Imajuku: at grade
-  6.5,6.5,6.5,6.5,                                // Kyudai-Gakkentoshi .. Itoshima-Kokomae: viaduct
-  0,0,0,0,0,0,0,0,0,0,0,0,0,0                     // Chikuzen-Maebaru and west: at grade
+  0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0,
+  0,0,0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0,0,0   // all stations at grade
 ];
 var ST_LAYOUT = (function(){
   var cnt = {};
@@ -1237,7 +1235,70 @@ var ST_LAYOUT = (function(){
     return {off:off, main:[mK, mN], n:n};
   });
 })();
+// ---------- Platform colours & labels ----------
+// Every platform track (番線) has its own colour, keyed by its track
+// index so 1番線 is the same colour at every station: the platform
+// lines on the map, the numbered badges on them, the editor handles
+// and the colour chips in the station settings all share it, so it is
+// obvious at a glance which line is 1番線 and which is 2番線.
+var PLAT_COLORS = ['#d43d2a','#2563eb','#0e9f6e','#e8930c','#7c3aed','#db2777','#0891b2','#65a30d'];
+function platColor(tk){ return PLAT_COLORS[((tk % PLAT_COLORS.length) + PLAT_COLORS.length) % PLAT_COLORS.length]; }
+function platLabel(name, tk){
+  var m = /^\s*(\d+)/.exec(name || '');
+  if(m) return m[1];
+  if(name) return name.charAt(0);
+  return String(tk + 1);
+}
+function platBadgeId(s, tk){
+  var nm = null, trs = effTracks(s);
+  for(var i=0;i<trs.length;i++) if(trs[i].tk===tk) nm = trs[i].name;
+  return 'pb' + (((tk % PLAT_COLORS.length) + PLAT_COLORS.length) % PLAT_COLORS.length) + '-' + platLabel(nm, tk);
+}
+// Number badges are canvas-drawn sprites: the map style has no glyph
+// source, so symbol text cannot be used for the platform numbers.
+function syncPlatBadges(){
+  if(!map || !map.addImage) return;
+  for(var s=0;s<TRAINDATA.stations.length;s++){
+    var trs = effTracks(s);
+    for(var i=0;i<trs.length;i++){
+      var tk = trs[i].tk, id = platBadgeId(s, tk);
+      var has = false;
+      try{ has = !!map.hasImage(id); }catch(e){}
+      if(has) continue;
+      var lab = platLabel(trs[i].name, tk);
+      var cv = document.createElement('canvas'); cv.width = 84; cv.height = 84;
+      var g = cv.getContext('2d');
+      g.beginPath(); g.arc(42, 42, 35, 0, Math.PI*2); g.fillStyle = platColor(tk); g.fill();
+      g.lineWidth = 6; g.strokeStyle = '#ffffff'; g.stroke();
+      g.fillStyle = '#ffffff'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = 'bold ' + (lab.length > 1 ? 32 : 44) + 'px sans-serif';
+      g.fillText(lab, 42, 44);
+      try{ map.addImage(id, g.getImageData(0, 0, 84, 84), {pixelRatio: 2}); }catch(e){}
+    }
+  }
+}
+// A platform placed on a track (ED.platPos[s][tk] = {lat,lng}): its
+// position relative to the station point, in the Kudari frame —
+// `along` metres along the line from the station point, `off` metres
+// sideways (the same frame platOffset returns). Null when the
+// platform has not been placed on a track.
+function platPosInfo(s, tk){
+  if(typeof ED==='undefined' || !ED || !ED.platPos) return null;
+  var P = ED.platPos[s] && ED.platPos[s][tk];
+  if(!P) return null;
+  var nid = (typeof nodeByStation!=='undefined') ? nodeByStation[s] : null;
+  if(nid==null || !NET || !NET.nodes[nid]) return null;
+  var tan = stationTangent(s);
+  if(!tan) return null;
+  var N = NET.nodes[nid];
+  var kx = 111320*Math.cos(N.lat*Math.PI/180);
+  var vx = (P.lng - N.lng)*kx, vy = (P.lat - N.lat)*111320;
+  return { lat: P.lat, lng: P.lng,
+    along: vx*tan[0] + vy*tan[1],
+    off: +(vx*(-tan[1]) + vy*tan[0]).toFixed(1) };
+}
 function platOffset(s, tk, d){
+  if(tk!=null){ var pi = platPosInfo(s, tk); if(pi) return pi.off; }
   var L = ST_LAYOUT[s];
   if(L){
     if(tk!=null && L.off[tk]!=null) return L.off[tk];
@@ -1276,12 +1337,29 @@ function rawPathPoint(P, D){
   return {lat:lat, lng:lng, tx:tx/tl, ty:ty/tl};
 }
 // Polyline of a path offset laterally by off metres (fixed frame:
-// positive = left of the path direction), sampled every ~25 m.
+// positive = left of the path direction). Sampled at every original
+// vertex (subdividing long gaps to ~25 m), so the drawn line follows
+// the exact geometry the trains run on — equal-interval resampling
+// used to cut corners at path vertices, leaving trains visibly off
+// the drawn line at kinks in the source path.
 function wireSeg(P, dA, dB, off){
   var coords=[];
-  var n=Math.max(1, Math.ceil(Math.abs(dB-dA)/25));
-  for(var i=0;i<=n;i++){
-    var pp=rawPathPoint(P, dA+(dB-dA)*i/n);
+  var ds=[dA];
+  if(P.cum){
+    for(var j=0;j<P.cum.length;j++){
+      var cd=P.cum[j];
+      if(cd>dA+0.01 && cd<dB-0.01) ds.push(cd);
+    }
+  }
+  ds.push(dB);
+  var samples=[];
+  for(var k=0;k+1<ds.length;k++){
+    var g0=ds[k], g1=ds[k+1], gn=Math.max(1, Math.ceil((g1-g0)/25));
+    for(var m=0;m<gn;m++) samples.push(g0+(g1-g0)*m/gn);
+  }
+  samples.push(dB);
+  for(var i=0;i<samples.length;i++){
+    var pp=rawPathPoint(P, samples[i]);
     var kx=111320*Math.cos(pp.lat*Math.PI/180);
     coords.push([+(pp.lng + (-pp.ty*off)/kx).toFixed(6), +(pp.lat + (pp.tx*off)/111320).toFixed(6)]);
   }
@@ -1343,7 +1421,29 @@ function incidentEdges(nid){
 function edgeFrame(E){
   var a = NET.nodes[E.a], b = NET.nodes[E.b];
   if(a && b && a.kind==='st' && b.kind==='st') return a.s < b.s ? 1 : -1;
+  // Hand-drawn stretches run between junctions, where no station pair
+  // fixes the direction: infer it from the stations nearest to each
+  // end. Guessing +1 here (the old behaviour) flipped the frame on
+  // stretches drawn the other way, which shifted every platform
+  // offset at the station by a full track spacing — trains stopped
+  // beside their platform track instead of centred on it.
+  if(a && b){
+    var ia = a.kind==='st' ? a.s : nearestStationIdx(a, b.kind==='st' ? b.s : -1);
+    var ib = b.kind==='st' ? b.s : nearestStationIdx(b, a.kind==='st' ? a.s : -1);
+    if(ia!=null && ib!=null && ia!==ib) return ia < ib ? 1 : -1;
+  }
   return 1;
+}
+function nearestStationIdx(N, exclude){
+  var best = null, bd = Infinity;
+  for(var s2 in nodeByStation){
+    if(+s2===exclude) continue;
+    var nd = NET.nodes[nodeByStation[s2]];
+    if(!nd) continue;
+    var d = havM([N.lat, N.lng], [nd.lat, nd.lng]);
+    if(d<bd){ bd = d; best = +s2; }
+  }
+  return best;
 }
 // Shortest path (fewest edges) between two nodes, as a list of steps
 // {e, from, to}; null when the nodes are not connected.
@@ -1398,8 +1498,15 @@ function routeForTrain(tr){
   var runBase = dir===0 ? RUN_HALF : -RUN_HALF;
   function done(res){ tr._route = res; tr._routeVer = netVer; return res; }
   var pts = [], cum = [0], stopDist = [], profD = [], profO = [], profED = [], profEV = [];
+  var passFix = [];   // stations passed through mid-leg: {s, d, abs} for the centring pass below
+  var routeSegs = []; // every picked edge of the route: {d0, d1, laneK, lane, single} by route distance
   function profP(d, o){
     if(profD.length && d < profD[profD.length-1]) d = profD[profD.length-1];
+    // No duplicate distances: two control points at the same distance
+    // (e.g. the two Nakasu-Kawabata entries, whose nodes sit at the
+    // same spot) make profAt read the first while corrections write
+    // the last — the later call replaces the earlier one instead.
+    if(profD.length && Math.abs(d - profD[profD.length-1]) <= 1e-9){ profO[profO.length-1] = o; return; }
     profD.push(d); profO.push(o);
   }
   function profE(d, e){
@@ -1430,10 +1537,16 @@ function routeForTrain(tr){
     var s = P[i].s, nid = nodeByStation[s];
     if(nid==null) return done({ok:false, missing:s});
     var node = NET.nodes[nid];
+    // A platform placed on a track has its own point on the line: the
+    // train stops at that point, not at the station point itself.
+    var pInf = P[i].tk!=null ? platPosInfo(s, P[i].tk) : null;
+    var along = pInf ? pInf.along : 0;
     if(i===0){
       pts.push([node.lat, node.lng]);
-      stopDist.push(0);
+      var adj0 = Math.max(0, dir===0 ? along : -along);
+      stopDist.push(adj0);
       profP(0, platOffset(s, P[0].tk, dir));
+      if(adj0>0) profP(adj0, platOffset(s, P[0].tk, dir));
       profE(0, effElev(s));
     } else {
       var path = findPathEdges(prevNode, nid);
@@ -1451,20 +1564,136 @@ function routeForTrain(tr){
           cum.push(cum[cum.length-1] + havM(last, p));
         }
         var dAfter = cum[cum.length-1];
-        if(E.total>400) profP((dBefore+dAfter)/2, E.lane!=null ? (runBase - laneK) : (E.single ? 0 : runBase));
+        routeSegs.push({d0:dBefore, d1:dAfter, laneK:laneK, lane:E.lane, single:!!E.single});
+        // Mid-leg the train sits centred on the very track it is
+        // routed over (a lane edge: on that line; a centre line: on
+        // its running side; a single track: on the line). It never
+        // drifts sideways between stations.
+        if(E.total>400) profP((dBefore+dAfter)/2, E.lane!=null ? 0 : (E.single ? 0 : runBase));
         legLaneK = laneK;
         var toNode = NET.nodes[step.to];
         if(step.to!==nid && toNode.kind==='st'){
           var sb = pi>0 ? NET.edges[path[pi-1].e].single : false;
-          profP(dAfter, ((sb || E.single) && E.lane==null) ? 0 : platOffset(toNode.s, null, dir) - laneK);
+          var absP = ((sb || E.single) && E.lane==null) ? 0 : platOffset(toNode.s, null, dir);
+          profP(dAfter, absP - laneK);
+          passFix.push({s:toNode.s, d:profD[profD.length-1], abs:absP, leg:i, idx:profD.length-1});
           profE(dAfter, effElev(toNode.s));
         }
       }
-      stopDist.push(cum[cum.length-1]);
-      profP(cum[cum.length-1], platOffset(s, P[i].tk, dir) - legLaneK);
-      profE(cum[cum.length-1], effElev(s));
+      var nodeD = cum[cum.length-1];
+      var adj = nodeD + (dir===0 ? along : -along);
+      adj = Math.max(adj, stopDist[stopDist.length-1] + 1);
+      if(adj > nodeD + 250) adj = nodeD + 250;
+      stopDist.push(adj);
+      profP(adj, platOffset(s, P[i].tk, dir) - legLaneK);
+      profE(nodeD, effElev(s));
     }
     prevNode = nid;
+  }
+  // Geometric centring pass: whatever the lane/frame arithmetic above
+  // produced, force the lateral profile at every stop — and at every
+  // station passed through — so the train's centre lands exactly on
+  // its platform track's centre line: the station point shifted by the
+  // platform offset along the station's Kudari normal, or the placed
+  // point itself for a platform placed on a track. Without this, a
+  // flipped frame or a lane mismatch leaves the train sitting beside
+  // its platform line at stations even though it looks fine mid-leg.
+  function centreAt(D, s2, absOff, placedPt){
+    var nid2 = nodeByStation[s2];
+    if(nid2==null || !NET.nodes[nid2]) return;
+    var node2 = NET.nodes[nid2];
+    var tan2 = stationTangent(s2);
+    if(!tan2) return;
+    var pp = pathPoint({pts:pts, cum:cum, total:cum[cum.length-1]}, D);
+    var kx3 = 111320*Math.cos(pp.lat*Math.PI/180);
+    // Solve in the STATION's frame (the platform line's direction):
+    // the car centre must end up exactly `absOff` metres sideways
+    // from the station point — or exactly on the placed point's line
+    // for a placed platform — measured along the station's normal.
+    // Solving in the route's tangent frame instead (the first
+    // version) left the train metres off its platform line wherever
+    // the route bends through the station (curved approaches, the
+    // Nakasu-Kawabata connector), because the two frames disagree.
+    var lx = -tan2[1], ly = tan2[0];                       // station-frame left normal (east, north)
+    var rx, ry, want;
+    if(placedPt){ rx = (placedPt.lng - pp.lng)*kx3; ry = (placedPt.lat - pp.lat)*111320; want = 0; }
+    else { rx = (node2.lng - pp.lng)*kx3; ry = (node2.lat - pp.lat)*111320; want = absOff; }
+    var cur = (-rx)*lx + (-ry)*ly;                          // (pathPt - ref) · station normal
+    var denom = (-pp.ty)*lx + pp.tx*ly;                     // travel normal · station normal
+    if(Math.abs(denom) < 0.08) return;                      // pathological geometry: leave as is
+    var oT = (want - cur) / denom;                          // travel-frame lateral shift needed
+    if(oT > 20) oT = 20; else if(oT < -20) oT = -20;
+    var v = oT * (dir===0 ? 1 : -1);                        // convert back into the profO frame
+    setProf(D, v);
+  }
+  function setProf(D, v){
+    var j = profD.length - 1;
+    while(j>=0 && profD[j] > D + 1e-6) j--;
+    if(j>=0 && Math.abs(profD[j]-D) <= 1e-6){
+      profO[j] = v;
+      // Drop any later duplicates at the same distance (profAt reads
+      // the first, so a stale twin would shadow this correction).
+      while(j+1 < profD.length && Math.abs(profD[j+1]-D) <= 1e-6){ profD.splice(j+1, 1); profO.splice(j+1, 1); }
+    }
+    else { profD.splice(j+1, 0, D); profO.splice(j+1, 0, v); }
+  }
+  // A passed-through station within a few metres of one of this
+  // train's own stops is the same station complex (the two
+  // Nakasu-Kawabata entries sit ~2 m apart): the stop's correction
+  // governs there, so drop the passing point entirely — otherwise the
+  // profile spikes sideways between the two entries.
+  var dropIdx = [];
+  for(var pj=passFix.length-1; pj>=0; pj--){
+    var pd2 = passFix[pj].d, nearStop = false, sameD = false;
+    for(var pk=0; pk<stopDist.length; pk++){ var dd2 = Math.abs(stopDist[pk]-pd2); if(dd2<25) nearStop = true; if(dd2<=1e-6) sameD = true; }
+    if(nearStop){ if(!sameD) dropIdx.push(passFix[pj].idx); passFix.splice(pj, 1); }
+  }
+  dropIdx.sort(function(a, b){ return b - a; });
+  dropIdx.forEach(function(ix){ if(ix>=0 && ix<profD.length){ profD.splice(ix, 1); profO.splice(ix, 1); } });
+  // Passed-through stations first, stops second: where the two share
+  // a distance (the two Nakasu-Kawabata entries sit at the same spot),
+  // the stop's correction wins.
+  for(var cj=0; cj<passFix.length; cj++) centreAt(passFix[cj].d, passFix[cj].s, passFix[cj].abs, null);
+  var corrPrev = null, prevStopD = null;
+  for(var ci=0; ci<P.length; ci++){
+    var cs = P[ci].s, cInf = P[ci].tk!=null ? platPosInfo(cs, P[ci].tk) : null;
+    if(corrPrev!=null && stopDist[ci] - prevStopD < 25){
+      // Two entries of one station complex a few metres apart: the
+      // train stays on the line it arrived on — it cannot jump
+      // sideways to the other entry's platform in 2 m.
+      setProf(stopDist[ci], corrPrev);
+    } else {
+      centreAt(stopDist[ci], cs, platOffset(cs, P[ci].tk, dir), cInf ? {lat:cInf.lat, lng:cInf.lng} : null);
+    }
+    corrPrev = profAt(profD, profO, stopDist[ci]);
+    prevStopD = stopDist[ci];
+  }
+  // Turnout brackets: a train may only move sideways between its
+  // running line and a platform track inside the station's turnout
+  // zone — the 60 m before and after the stop (or a station it passes
+  // through). Everywhere else the profile is pinned to the running
+  // value, so the train stays centred on its own track for the whole
+  // section and never cuts across the neighbouring line mid-way.
+  function segAt(D){
+    var sg = null;
+    for(var si2=0; si2<routeSegs.length; si2++){ if(routeSegs[si2].d0 <= D + 1e-6) sg = routeSegs[si2]; else break; }
+    return sg || routeSegs[routeSegs.length-1] || null;
+  }
+  function runValAt(D){
+    var sg = segAt(D);
+    if(!sg) return 0;
+    var abs = sg.lane!=null ? sg.laneK : (sg.single ? 0 : runBase);
+    return abs - sg.laneK;
+  }
+  var TURN = 60;
+  for(var bi=0; bi<P.length; bi++){
+    if(bi>0){ var dA2 = stopDist[bi] - TURN; if(dA2 > stopDist[bi-1] + 5) setProf(dA2, runValAt(dA2)); }
+    if(bi<P.length-1){ var dB2 = stopDist[bi] + TURN; if(dB2 < stopDist[bi+1] - 5) setProf(dB2, runValAt(dB2)); }
+  }
+  for(var bj=0; bj<passFix.length; bj++){
+    var pf = passFix[bj], lo = stopDist[pf.leg-1] + 5, hi = stopDist[pf.leg] - 5;
+    if(pf.d - TURN > lo) setProf(pf.d - TURN, runValAt(pf.d - TURN));
+    if(pf.d + TURN < hi) setProf(pf.d + TURN, runValAt(pf.d + TURN));
   }
   if(P.length===1){ pts.push([pts[0][0], pts[0][1]]); cum.push(0); }
   var vp = {pts:pts, cum:cum, total:cum[cum.length-1], stopDist:stopDist,
@@ -1583,13 +1812,37 @@ function buildWire(){
     if(N.kind!=='st') continue;
     var tracks = effTracks(N.s), inc = incidentEdges(nid), zoneS = zoneOf(effElev(N.s), effElev(N.s));
     for(var ti=0; ti<tracks.length; ti++){
+      var tk2 = tracks[ti].tk, col = platColor(tk2), offTk = platOffset(N.s, tk2, 0);
+      var pInf2 = platPosInfo(N.s, tk2);
+      if(pInf2){
+        // Placed on a track: the platform line is drawn on that track,
+        // centred on the placed point, and the number badge sits on it.
+        var bp = nearestEdgePoint([pInf2.lat, pInf2.lng]);
+        if(bp){
+          var EB = NET.edges[bp.e], ppB = rawPathPoint(EB, bp.along);
+          var kxB = 111320*Math.cos(ppB.lat*Math.PI/180);
+          var vxB = (pInf2.lng-ppB.lng)*kxB, vyB = (pInf2.lat-ppB.lat)*111320;
+          var latB = vxB*(-ppB.ty) + vyB*ppB.tx;
+          feats.push({type:'Feature', properties:{p:1, z:zoneS, c:col}, geometry:{type:'LineString', coordinates:wireSeg(EB, Math.max(0, bp.along-40), Math.min(EB.total, bp.along+40), latB)}});
+        }
+        feats.push({type:'Feature', properties:{p:2, z:zoneS, c:col, ic:platBadgeId(N.s, tk2)}, geometry:{type:'Point', coordinates:[pInf2.lng, pInf2.lat]}});
+        continue;
+      }
+      var labDone = false;
       for(var ii=0; ii<inc.length; ii++){
         var E2 = NET.edges[inc[ii]];
         if(E2.xover) continue;   // no platform stubs along a crossover diagonal
         var L = Math.min(75, E2.total);
         if(L<=0) continue;
         var dA = (E2.a===nid) ? 0 : E2.total-L, dB = (E2.a===nid) ? L : E2.total;
-        feats.push({type:'Feature', properties:{p:1, z:zoneS}, geometry:{type:'LineString', coordinates:wireSeg(E2, dA, dB, tracks[ti].off*edgeFrame(E2) - (E2.lane||0))}});
+        var offP = offTk*edgeFrame(E2) - (E2.lane||0);
+        feats.push({type:'Feature', properties:{p:1, z:zoneS, c:col}, geometry:{type:'LineString', coordinates:wireSeg(E2, dA, dB, offP)}});
+        if(!labDone){
+          labDone = true;
+          var dL = (E2.a===nid) ? Math.min(45, E2.total*0.5) : E2.total - Math.min(45, E2.total*0.5);
+          var ppL = rawPathPoint(E2, dL), kxL = 111320*Math.cos(ppL.lat*Math.PI/180);
+          feats.push({type:'Feature', properties:{p:2, z:zoneS, c:col, ic:platBadgeId(N.s, tk2)}, geometry:{type:'Point', coordinates:[+(ppL.lng + (-ppL.ty*offP)/kxL).toFixed(6), +(ppL.lat + (ppL.tx*offP)/111320).toFixed(6)]}});
+        }
       }
     }
   }
@@ -1695,7 +1948,9 @@ function addTrainLayers(){
   map.addLayer({id:'wire-u', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'u']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#334155','line-width':2.2,'line-dasharray':[2,1.6]}});
   map.addLayer({id:'wire-g', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'g']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
   map.addLayer({id:'wire-e', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'e']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
-  map.addLayer({id:'wire-plat', type:'line', source:'wire-src', filter:['==',['get','p'],1], minzoom:13, layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#7c8a99','line-width':1.7,'line-opacity':0.95}});
+  map.addLayer({id:'wire-plat', type:'line', source:'wire-src', filter:['==',['get','p'],1], minzoom:13, layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':['coalesce',['get','c'],'#7c8a99'],'line-width':2.4,'line-opacity':0.95}});
+  syncPlatBadges();
+  map.addLayer({id:'wire-plat-lab', type:'symbol', source:'wire-src', filter:['==',['get','p'],2], minzoom:14.5, layout:{'icon-image':['get','ic'], 'icon-size':0.8, 'icon-allow-overlap':true, 'icon-ignore-placement':true}});
   map.addSource('st-src', {type:'geojson', data:{type:'FeatureCollection', features:stationDotFeatures()}});
   map.addLayer({id:'st-dot', type:'circle', source:'st-src', paint:{'circle-radius':3.2,'circle-color':'#ffffff','circle-stroke-color':'#334155','circle-stroke-width':1.6}});
   MAJOR_ST.forEach(function(nm){
@@ -2028,6 +2283,7 @@ function edFresh(){
     net: buildDefaultNet(),
     elev: {},      // station index -> height in metres (edited only)
     place: {},     // station index -> {tk, side} : the platform point placed on a track
+    platPos: {},   // station index -> {tk: {lat,lng}} : each platform (番線) placed on a track
     stations: {}   // station index -> {tracks:[{name,off,siding,del}], mainK, mainN} (edited only)
   };
 }
@@ -2094,6 +2350,7 @@ function applyLayout(){
   netStatusCache = null;
   if(map && trainsOnMap){
     try{
+      syncPlatBadges();
       var wire = buildWire();
       map.getSource('wire-src').setData({type:'FeatureCollection', features:wire.feats});
       map.getSource('viaduct-src').setData({type:'FeatureCollection', features:wire.via});
@@ -2144,13 +2401,21 @@ function currentLayout(){
     var tracks = [];
     for(var tk=0; tk<n; tk++){
       var ct = cfg ? cfg.tracks[tk] : null;
-      if(ct) tracks.push({name: ct.name || (tk+1)+'番線', offset: ct.off, siding: !!ct.siding, deleted: !!ct.del});
-      else tracks.push({name: names[tk], offset: (base.off[tk]!=null ? base.off[tk] : 0), siding: names[tk]==='留置線', deleted: false});
+      var offv = ct ? ct.off : (base.off[tk]!=null ? base.off[tk] : 0);
+      // A platform placed on a track exports the offset of its placed point.
+      if(ED.platPos && ED.platPos[s] && ED.platPos[s][tk]) offv = platOffset(s, tk, 0);
+      if(ct) tracks.push({name: ct.name || (tk+1)+'番線', offset: offv, siding: !!ct.siding, deleted: !!ct.del});
+      else tracks.push({name: names[tk], offset: offv, siding: names[tk]==='留置線', deleted: false});
     }
     var elev = effElev(s);
     elevOut[s] = elev;
     var stO = { name: nm, elev: elev, tracks: tracks, mainDown: cfg ? cfg.mainK : base.main[0], mainUp: cfg ? cfg.mainN : base.main[1] };
     if(ED.place && ED.place[s]) stO.place = { track: ED.place[s].tk, side: ED.place[s].side };
+    if(ED.platPos && ED.platPos[s]){
+      var pp = {};
+      for(var ptk in ED.platPos[s]){ var pv = ED.platPos[s][ptk]; if(pv) pp[ptk] = [+pv.lat.toFixed(6), +pv.lng.toFixed(6)]; }
+      if(Object.keys(pp).length) stO.platPos = pp;
+    }
     stOut[s] = stO;
   });
   var nodesOut = [], edgesOut = [];
@@ -2162,7 +2427,7 @@ function currentLayout(){
     format: 'fukuchika-track-layout',
     version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:"j"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:"j"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。stations[s].platPos は、番線ごとに線路の上に置いたホームの点（{番線インデックス: [緯度, 経度]}）で、列車はその番線を使うとき駅の点ではなくその点に停まります（platPos がある番線の tracks の offset は、その点から求めた横位置です）。',
     stationNames: TRAINDATA.stations.slice(),
     network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
@@ -2204,7 +2469,7 @@ function loadLayoutData(L){
       net = buildNetFromChains(L.paths.main.pts, L.paths.main.stI, L.paths.hako.pts, L.paths.hako.stI);
     } else return false;
     ED.net = net;
-    ED.elev = {}; ED.stations = {}; ED.place = {};
+    ED.elev = {}; ED.stations = {}; ED.place = {}; ED.platPos = {};
     if(L.stations){
       for(var s2 in L.stations){
         var S = L.stations[s2]; if(!S) continue;
@@ -2215,6 +2480,7 @@ function loadLayoutData(L){
           mainN: (S.mainUp!=null ? +S.mainUp : null)
         };
         if(S.place) ED.place[s2] = { tk: (S.place.track!=null ? +S.place.track : null), side: S.place.side || '' };
+        if(S.platPos){ ED.platPos[s2] = {}; for(var ptk2 in S.platPos){ var pv2 = S.platPos[ptk2]; if(pv2 && pv2.length>=2) ED.platPos[s2][ptk2] = {lat:+pv2[0], lng:+pv2[1]}; } }
       }
     }
     if(L.stationElev) for(var s3 in L.stationElev){ if(ED.elev[s3]==null) ED.elev[s3] = +L.stationElev[s3]; }
@@ -2340,6 +2606,7 @@ function removeStationNode(s){
   var nid = nodeByStation[s];
   if(nid==null) return;
   if(ED.place) delete ED.place[s];
+  if(ED.platPos) delete ED.platPos[s];
   removeNodeGeneric(nid);
 }
 // Nearest point on any edge to a lat/lng (metre projection). The
@@ -2490,17 +2757,67 @@ function placeStationAt(ll){
   applyLayout(); refreshEdSource(); renderStationBody(); renderNetStatus();
   showToast(TRAINDATA.stations[s] + (tkSel!=null ? '（' + trackName(s, tkSel) + '）' : '') + ' の点を ' + side + ' の上に配置しました');
 }
+// Place the selected platform (番線) of the selected station onto a
+// track: the platform gets its own point on the tapped track, and
+// trains using that platform stop at that point, centred on it.
+function placePlatAt(ll){
+  var s = edSelStation;
+  var tk = (edPlaceTkFor===s && edPlaceTk!=null) ? edPlaceTk : null;
+  if(tk==null){ showToast('先に下の「駅の設定」で、線路に置く番線を選んでください'); return; }
+  var nid = nodeByStation[s];
+  if(nid==null){ showToast(TRAINDATA.stations[s] + ' はまだ配置されていません。先に「駅を置く」で駅を配置してください'); return; }
+  var N = ED.net.nodes[nid];
+  if(havM(ll, [N.lat, N.lng])>170){ showToast('駅の近くの線路の上をタップしてください'); return; }
+  var best = nearestEdgePoint(ll);
+  if(!best || best.d>60){ showToast('線路の上をタップしてください'); return; }
+  ED.platPos[s] = ED.platPos[s] || {};
+  ED.platPos[s][tk] = {lat:best.pt[0], lng:best.pt[1]};
+  applyLayout(); refreshEdSource(); renderStationBody();
+  showToast(TRAINDATA.stations[s] + '（' + trackName(s, tk) + '）を ' + laneSideLabel(ED.net.edges[best.e]) + ' の上に配置しました');
+}
 // Unit tangent (east/north) at a station, in the line's Kudari frame.
+// The through direction at the station: the average of the tracks on
+// both sides (unit vectors pointing away from the station along each
+// incident running edge, differenced). Using just one side's edge —
+// the old way — points the "station frame" tens of degrees away from
+// the arriving track at curved stations (e.g. Hatae), which made the
+// platform-centring correction shove trains metres sideways.
 function stationTangent(s){
   var nid = nodeByStation[s];
   if(nid==null || !ED.net) return null;
-  var inc = incidentEdges(nid);
-  if(!inc.length) return null;
-  var E = ED.net.edges[inc[0]];
-  if(!E || !E.cum || E.total<=0) return null;
-  var d = (E.a===nid) ? Math.min(20, E.total) : Math.max(0, E.total - Math.min(20, E.total));
-  var pp = rawPathPoint(E, d), f = edgeFrame(E);
-  return [pp.tx*f, pp.ty*f];
+  var N = ED.net.nodes[nid];
+  var inc = incidentEdges(nid), us = [];
+  var kx = 111320*Math.cos(N.lat*Math.PI/180);
+  for(var i2=0;i2<inc.length;i2++){
+    var E = ED.net.edges[inc[i2]];
+    if(!E || E.xover || !E.cum || E.total<=0) continue;
+    var d = (E.a===nid) ? Math.min(20, E.total) : Math.max(0, E.total - Math.min(20, E.total));
+    var pp = rawPathPoint(E, d);
+    var vx = (pp.lng - N.lng)*kx, vy = (pp.lat - N.lat)*111320;
+    var L = Math.hypot(vx, vy);
+    if(L<1) continue;
+    us.push({ux:vx/L, uy:vy/L, E:E});
+  }
+  if(!us.length) return null;
+  var tx, ty;
+  if(us.length>=2){
+    // The most opposite pair of directions = the two sides of the
+    // through track (a station on a double-track stretch has four
+    // incident lane edges, two pointing each way).
+    var bk = 1, bd = Infinity;
+    for(var k2=1;k2<us.length;k2++){ var dt = us[0].ux*us[k2].ux + us[0].uy*us[k2].uy; if(dt<bd){ bd = dt; bk = k2; } }
+    if(bd < 0.3){
+      tx = us[0].ux - us[bk].ux; ty = us[0].uy - us[bk].uy;
+      var L2 = Math.hypot(tx, ty);
+      if(L2<0.05){ tx = us[0].ux; ty = us[0].uy; }
+      else { tx/=L2; ty/=L2; }
+    } else { tx = us[0].ux; ty = us[0].uy; }
+  } else { tx = us[0].ux; ty = us[0].uy; }
+  // Orient into the Kudari frame via the first edge's frame sign.
+  var E0 = us[0].E, f = edgeFrame(E0);
+  var abx = (E0.a===nid) ? us[0].ux : -us[0].ux, aby = (E0.a===nid) ? us[0].uy : -us[0].uy;
+  if(tx*(abx*f) + ty*(aby*f) < 0){ tx = -tx; ty = -ty; }
+  return [tx, ty];
 }
 // ---------- Drawing a new stretch of track ----------
 function snapNode(pt, maxPx){
@@ -3034,14 +3351,15 @@ function edFeatures(){
     var nid2 = nodeByStation[edSelStation];
     if(nid2!=null){
       var N2 = ED.net.nodes[nid2], tan = stationTangent(edSelStation);
-      if(tan){
-        var nx = -tan[1], ny = tan[0], kx = 111320*Math.cos(N2.lat*Math.PI/180);
-        stationCfg(edSelStation).tracks.forEach(function(t, tk){
-          if(t.del) return;
-          var off = t.off || 0;
-          feats.push({type:'Feature', properties:{kind:'ph', tk:tk}, geometry:{type:'Point', coordinates:[N2.lng + (nx*off)/kx, N2.lat + (ny*off)/111320]}});
-        });
-      }
+      var kx2 = 111320*Math.cos(N2.lat*Math.PI/180);
+      stationCfg(edSelStation).tracks.forEach(function(t, tk){
+        if(t.del) return;
+        var pv = ED.platPos && ED.platPos[edSelStation] && ED.platPos[edSelStation][tk];
+        if(pv){ feats.push({type:'Feature', properties:{kind:'ph', tk:tk, c:platColor(tk)}, geometry:{type:'Point', coordinates:[pv.lng, pv.lat]}}); return; }
+        if(!tan) return;
+        var off = t.off || 0;
+        feats.push({type:'Feature', properties:{kind:'ph', tk:tk, c:platColor(tk)}, geometry:{type:'Point', coordinates:[N2.lng + ((-tan[1])*off)/kx2, N2.lat + (tan[0]*off)/111320]}});
+      });
     }
   }
   return feats;
@@ -3058,7 +3376,7 @@ function addEdLayers(){
   map.addLayer({id:'ed-dp', type:'circle', source:'ed-src', filter:['==',['get','kind'],'dp'], paint:{'circle-radius':5,'circle-color':'#d97706','circle-stroke-color':'#ffffff','circle-stroke-width':2}});
   map.addLayer({id:'ed-j', type:'circle', source:'ed-src', filter:['==',['get','kind'],'j'], paint:{'circle-radius':6.5,'circle-color':'#f59e0b','circle-stroke-color':'#ffffff','circle-stroke-width':2}});
   map.addLayer({id:'ed-st', type:'circle', source:'ed-src', filter:['==',['get','kind'],'st'], paint:{'circle-radius':9,'circle-color':['case',['==',['get','sel'],1],'#dc2626','#d97706'],'circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
-  map.addLayer({id:'ed-ph', type:'circle', source:'ed-src', filter:['==',['get','kind'],'ph'], paint:{'circle-radius':8,'circle-color':'#2563eb','circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
+  map.addLayer({id:'ed-ph', type:'circle', source:'ed-src', filter:['==',['get','kind'],'ph'], paint:{'circle-radius':8,'circle-color':['coalesce',['get','c'],'#2563eb'],'circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
   map.addSource('ed-snap-src', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
   map.addLayer({id:'ed-snap', type:'circle', source:'ed-snap-src', paint:{'circle-radius':11,'circle-color':'rgba(217,119,6,0.15)','circle-stroke-color':'#d97706','circle-stroke-width':2}});
   edOnMap = true;
@@ -3142,14 +3460,17 @@ function regEdHandlers(){
       var N = ED.net.nodes[edDrag.id];
       if(N){ var prevN = [N.lat, N.lng]; N.lat = ll[0]; N.lng = ll[1]; syncEdgeEnds(edDrag.id, prevN); }
     } else if(edDrag.kind==='ph'){
-      var nid = nodeByStation[edSelStation], tan = stationTangent(edSelStation);
-      if(nid!=null && tan){
+      // Dragging a platform handle moves the platform along the
+      // tracks: it snaps onto the nearest track, so a platform is
+      // always set by placing it on a track, never floating beside it.
+      var nid = nodeByStation[edSelStation];
+      if(nid!=null){
         var N2 = ED.net.nodes[nid];
-        var kx = 111320*Math.cos(N2.lat*Math.PI/180);
-        var rx = (ll[1]-N2.lng)*kx, ry = (ll[0]-N2.lat)*111320;
-        var off = rx*(-tan[1]) + ry*tan[0];
-        off = Math.max(-40, Math.min(40, Math.round(off*10)/10));
-        stationCfg(edSelStation).tracks[edDrag.tk].off = off;
+        var bp2 = nearestEdgePoint(ll);
+        if(bp2 && bp2.d<80 && havM(bp2.pt, [N2.lat, N2.lng])<=170){
+          ED.platPos[edSelStation] = ED.platPos[edSelStation] || {};
+          ED.platPos[edSelStation][edDrag.tk] = {lat:bp2.pt[0], lng:bp2.pt[1]};
+        }
       }
     }
     refreshEdSource();
@@ -3209,7 +3530,8 @@ function regEdHandlers(){
     if(edTool==='del'){ delClick(e); return; }
     if(edTool==='plat'){
       var fp = queryEd(e.point, ['ed-st']);
-      if(fp) selectEdStation(+fp[0].properties.s, false);
+      if(fp){ selectEdStation(+fp[0].properties.s, false); return; }
+      placePlatAt(ll);
       return;
     }
     // move tool: select a station or an edge
@@ -3271,7 +3593,7 @@ var ED_HINTS = {
   move: '丸い頂点をドラッグすると線路の形を変えられます。大きな丸は駅（ドラッグで駅ごと移動）、オレンジの丸は分岐点です。駅の丸をタップすると下の設定がその駅に切り替わり、線路をタップすると区間の設定が出ます。変更はその場で列車の走行に反映されます。',
   draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線はシティーズスカイライン式で、ドラッグでなぞるとプレビューを見ながらカーブを描けて、離すと線路になります。タップで頂点を打っていく引き方もできます。駅・分岐点・既存の線路の近くでは吸着してつながります。複線に吸着するときは、中心ではなく二本のうち近い方の一本に吸着します（複線は単線を二本並べたものとして扱います）。複線の線路は終わりまで二本のまま平行に引かれます（端で一本に寄りません）。終点で接続先をタップするか、「線路を確定」でも確定できます（ダブルクリックでも確定）。両渡りは、複線区間の中で単線パターンで片方の線からもう片方の線へ斜めに引くと、ハサミ状の2本の渡り線として作れます。渡り線パターンで複線の線路の上に2点をタップして作る方法もあります。複線の端では、二本の線のそれぞれの端に吸着できます：端の線の上をタップして引き始めると、その線一本の端に分岐点ができて、そこからその線の続きだけを伸ばせます（もう一本は端の共有点に残り、短い連絡線でつながったままなので列車の進路は切れません）。複線パターンで線一本の端から引くと、新しい複線はその線に合う側がまっすぐつながります。',
   place: '下の「駅の設定」のリストで駅名と「配置する番線」を選んでから、線路の上をタップすると、その駅・その番線の点がタップした線路（複線ならタップした側の一本）の上に置かれます。線路はその位置で分かれて駅が組み込まれ、もう一方の線路にも同じ位置に分岐点ができて駅とつながるので、上下どちらの列車もその駅を通る進路を取ります。配置済みの駅を選んで別の線路をタップすると引っ越します。',
-  plat: '駅を選ぶと、その駅の番線のハンドル（青い丸）が地図に出ます。ハンドルを線路の横方向へドラッグすると、その番線の位置が変わります。名前・数値での設定と番線の追加・削除は下の「駅の設定」からもできます。',
+  plat: '駅を選ぶと、その駅の番線のハンドル（番線ごとの色の丸）が地図に出ます。置きたい番線を下の「駅の設定」で「線路に置く」を押して選ぶ（または「配置する番線」で選んでおく）と、駅の近くの線路の上をタップした位置に、その番線が置かれます。ハンドルをドラッグすると線路に吸着しながら動かせます。置いた番線には地図上にその色の番号バッジが出て、列車はその点に、その番線の線路の中心に合わせて停まります。番線の線も番線ごとの色で描かれるので、どの線が何番線かひと目で分かります。駅の丸をタップすると駅を切り替えます。',
   add: '線路の近くをタップすると、その位置に頂点を追加します。頂点を増やすとカーブを細かく描けます。',
   del: '頂点をタップすると削除します。分岐点をタップすると、分岐点を取り除いて線路をつなぎ直します。線路をタップすると、その区間を削除します（列車が通れなくなることがあります）。'
 };
@@ -3330,9 +3652,15 @@ function renderStationBody(){
     + '<input id="edElevNum" class="ed-num" type="number" step="0.5" value="' + ev + '" aria-label="高さ（m）"><span class="ed-unit">m（3D表示用）</span></div>';
   h += '<h4>番線の設定</h4>';
   tracks.forEach(function(t){
-    h += '<div class="ed-trow"><input class="ed-tname" data-tk="' + t.tk + '" type="text" value="' + escHtml(t.name) + '" aria-label="番線名">'
-      + '<input class="ed-toff" data-tk="' + t.tk + '" type="number" step="0.1" value="' + t.off + '" aria-label="オフセット（m）"><span class="ed-unit">m</span>'
+    var pv = ED.platPos && ED.platPos[s] && ED.platPos[s][t.tk];
+    var pInf = pv ? platPosInfo(s, t.tk) : null;
+    var dispOff = pInf ? +pInf.off.toFixed(1) : t.off;
+    h += '<div class="ed-trow"><span class="ed-chip" style="background:' + platColor(t.tk) + '" aria-hidden="true"></span><input class="ed-tname" data-tk="' + t.tk + '" type="text" value="' + escHtml(t.name) + '" aria-label="番線名">'
+      + '<input class="ed-toff" data-tk="' + t.tk + '" type="number" step="0.1" value="' + dispOff + '" aria-label="オフセット（m）"><span class="ed-unit">m</span>'
+      + '<button class="legend-btn ed-tplace" data-tk="' + t.tk + '" type="button">線路に置く</button>'
+      + (pv ? '<button class="legend-btn ed-tunplace" data-tk="' + t.tk + '" type="button">配置を外す</button>' : '')
       + '<button class="legend-btn ed-tdel" data-tk="' + t.tk + '" type="button">削除</button></div>';
+    if(pv) h += '<p class="ed-note" style="margin:2px 0 6px">この番線は線路の上に配置されています（駅の点から線路沿いに約 ' + (pInf ? Math.round(pInf.along) : 0) + 'm）。列車はこの点に、その番線の線路の中心に合わせて停まります。オフセットを数値で変えると配置は外れます。</p>';
   });
   h += '<div class="ed-row"><button class="legend-btn" id="edAddTrack" type="button">＋ 番線を追加</button></div>';
   function mainOpts(cur){
@@ -3340,7 +3668,7 @@ function renderStationBody(){
   }
   h += '<div class="ed-row"><span class="ed-lab">下り本線</span><select class="ed-select-sm ed-main" data-which="k" aria-label="下り本線">' + mainOpts(mains[0]) + '</select>'
     + '<span class="ed-lab">上り本線</span><select class="ed-select-sm ed-main" data-which="n" aria-label="上り本線">' + mainOpts(mains[1]) + '</select></div>';
-  h += '<p class="ed-note">オフセットは線路中心からの横位置（m）で、＋は下り方向に向かって左側です。「番線」ツールで地図上の青いハンドルをドラッグしても変えられます。列車は配線網の上を進路を計算して走り、各駅ではファイルの番線データとこの設定に従ってホームへ入ります。番線の削除は、その番線を使う列車がないときだけできます。</p>';
+  h += '<p class="ed-note">番線は「線路に置く」で線路の上をタップして置くのが基本です（「番線」ツールで色つきの丸をドラッグすると、線路に吸着しながら動かせます）。置いた番線には地図上にその色の番号バッジが出て、列車はその点に停まります。色は番線ごとの色分けで、ここの色チップ・「番線」ツールの丸・バッジ・ホームの線で共通なので、どの線が何番線かひと目で分かります。オフセット（線路中心からの横位置m、＋は下り方向に向かって左）は、まだ置いていない番線の位置決め用です。列車は配線網の上を進路を計算して走り、各駅ではその番線の線路の中心に合わせてホームへ入ります。番線の削除は、その番線を使う列車がないときだけできます。</p>';
   body.innerHTML = h;
   renderEdStations();
 }
@@ -3390,6 +3718,7 @@ function edBodyChange(e){
     var v = parseFloat(t.value);
     if(isNaN(v)) { renderStationBody(); return; }
     stationCfg(s).tracks[+t.getAttribute('data-tk')].off = v;
+    if(ED.platPos && ED.platPos[s]) delete ED.platPos[s][+t.getAttribute('data-tk')];
     applyLayout(); renderStationBody();
   } else if(t.id==='edElevSel'){
     if(t.value!=='c'){
@@ -3419,6 +3748,16 @@ function edBodyClick(e){
     removeStationNode(s);
     applyLayout(); refreshEdSource(); renderStationBody(); renderNetStatus();
     showToast(TRAINDATA.stations[s] + ' を未配置にしました（線路は残ります）');
+  } else if(t.classList.contains('ed-tplace')){
+    var tk3 = +t.getAttribute('data-tk');
+    edPlaceTk = tk3; edPlaceTkFor = s;
+    setEdTool('plat');
+    showToast(TRAINDATA.stations[s] + '（' + trackName(s, tk3) + '）を置きます。駅の近くの線路の上をタップしてください');
+  } else if(t.classList.contains('ed-tunplace')){
+    var tk4 = +t.getAttribute('data-tk');
+    if(ED.platPos && ED.platPos[s]) delete ED.platPos[s][tk4];
+    applyLayout(); refreshEdSource(); renderStationBody();
+    showToast(trackName(s, tk4) + ' の配置を外しました');
   } else if(t.id==='edAddTrack'){
     var cfg = stationCfg(s);
     var mx = null;
@@ -3432,6 +3771,7 @@ function edBodyClick(e){
     if(u>0){ showToast('その番線は列車が使っているため削除できません（' + u + '件の停車・通過）'); return; }
     var cfg2 = stationCfg(s);
     cfg2.tracks[tk].del = true;
+    if(ED.platPos && ED.platPos[s]) delete ED.platPos[s][tk];
     ['mainK','mainN'].forEach(function(w){
       var cur = cfg2[w];
       if(cur===tk || cur==null || !cfg2.tracks[cur] || cfg2.tracks[cur].del){
@@ -3556,10 +3896,17 @@ document.addEventListener('DOMContentLoaded', function(){
     btn.textContent = '配線を一から引き直す';
     ED.net = {nodes:{}, edges:{}, nextN:0, nextE:0};
     ED.place = {};
+    ED.platPos = {};
     NET = ED.net;
     edSelEdge = null; edStroke = null; edX = null;
     applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody(); renderNetStatus();
     showToast('配線をすべて消しました。「線路を敷く」から引き直せます');
+  });
+  $('edGround').addEventListener('click', function(){
+    for(var gs=0; gs<TRAINDATA.stations.length; gs++) ED.elev[gs] = 0;
+    applyLayout(); renderStationBody();
+    edMsg('全駅の高さを0m（地上）にしました');
+    showToast('全線を地上（高さ0m）にしました');
   });
   $('edExport').addEventListener('click', downloadLayout);
   $('edImportBtn').addEventListener('click', function(){ $('edImportFile').click(); });
