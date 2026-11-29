@@ -280,6 +280,7 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
     <label class="toggle"><input type="checkbox" id="chkTrains" checked> 列車を表示</label>
     <span style="font-size:12px;color:var(--muted)">列車データ: 2.oud2（平日707本・土曜597本・日曜・祝日591本）</span>
   </div>
+  <div style="margin-top:8px;font-size:12px;color:var(--muted);line-height:1.6">列車はファイルの番線データどおりに、各駅でその番線の線路（ホーム）へ入ります。3D表示では地下区間（地表の下）と高架区間（高架の上）も再現します（高さは目安：地下 −13m・高架 +6.5m）。</div>
   <div class="settings-status">
     <div class="loadbar" id="loadbar"><i></i></div>
     <div class="status" id="status">地図を読み込んでいます…</div>
@@ -983,6 +984,13 @@ var TRAINDATA={"stations":["貝塚","箱崎九大前","箱崎宮前","馬出九�
 // leave 15s after it. Stops whose file times already differ keep them.
 // Cars are drawn as geographic polygons (GeoJSON), one car = 20 m at any
 // zoom, and become 3D extrusions when the map is in 3D mode.
+// Trains follow the file's own 番線 data: each station's tracks are laid
+// out as drawn wiring (up/down running lines + one line per platform
+// track, at real track spacing) and every train eases into its assigned
+// track at each station, back out to its running line between stations.
+// In 3D the trains also follow the line's height: the subway (Airport +
+// Hakozaki lines) runs underground, Meinohama and the Itoshima section
+// of the Chikuhi line run on a viaduct deck, the rest at grade.
 var GEO_ST = {"貝塚":[33.6351339,130.4250583],"箱崎九大前":[33.6214621,130.4205338],"箱崎宮前":[33.6151878,130.4198606],"馬出九大病院前":[33.6099223,130.4198612],"千代県庁口":[33.6022343,130.4140797],"呉服町":[33.5979652,130.4097225],"中洲川端":[33.5948699,130.4062094],"福岡空港":[33.5973227,130.448182],"東比恵":[33.5898296,130.4312915],"博多":[33.5900413,130.4199026],"祇園":[33.5943367,130.4143171],"天神":[33.5903,130.402],"赤坂":[33.5902,130.3909],"大濠公園":[33.590105,130.3787604],"唐人町":[33.5902206,130.370243],"西新":[33.5837344,130.3594592],"藤崎":[33.5813608,130.3483351],"室見":[33.5806373,130.3400153],"姪浜":[33.5840695,130.3253471],"下山門":[33.5818916,130.3080639],"今宿":[33.5793544,130.2736272],"九大学研都市":[33.5781634,130.2598996],"周船寺":[33.5707876,130.24627],"波多江":[33.5641556,130.2268978],"糸島高校前":[33.5607018,130.2133204],"筑前前原":[33.5571401,130.1992925],"美咲が丘":[33.5499248,130.1855539],"加布里":[33.5433486,130.1763314],"一貴山":[33.5343647,130.1682121],"筑前深江":[33.5150331,130.1394483],"大入":[33.5088943,130.1060468],"福吉":[33.498,130.0799],"鹿家":[33.4843844,130.0474654],"浜崎":[33.4467721,130.0364636],"虹ノ松原":[33.4410618,130.0162027],"東唐津":[33.4394053,129.9968487],"和多田":[33.4369348,129.9807718],"唐津":[33.4462729,129.9677507],"西唐津":[33.4616571,129.9576107]};
 var STC = TRAINDATA.stations.map(function(n){ return GEO_ST[n]; });
 // Real track geometry (OpenStreetMap railway ways, extracted at build time):
@@ -1068,6 +1076,171 @@ function prepPath(P){
   P.cum=cum; P.total=cum[cum.length-1];
 }
 prepPath(TRACKPATH.main); prepPath(TRACKPATH.hako);
+
+// ---------- Wiring from the file's 番線 data + line elevation ----------
+// Every stop in TRAINDATA carries the track index (番線) the file assigns
+// at that station. Each station's tracks are laid out across the line at
+// real track spacing, ordered by track number; which end of the row the
+// numbers start from is chosen per station so the file's own main track
+// for Kudari trains (the modal track index over all dias) sits on the
+// Kudari side, matching left-hand running. A train's lateral offset
+// follows its assigned track at every station and eases back to its
+// running line (up/down) between stations, so trains visibly swing into
+// their own platform track on approach. The same wiring is drawn on the
+// map: up/down running lines plus one line per platform track.
+// Elevation (for 3D; approximate, for the prototype): the subway runs
+// underground at -13 m, Meinohama and the Itoshima viaduct section of
+// the Chikuhi line run at +6.5..7 m, everything else is at grade.
+var TRACK_SPACING = 3.8;   // m between adjacent track centres at stations
+var RUN_HALF = 1.9;        // m from the centre line to each running line
+var ST_ELEV = [
+  -13,-13,-13,-13,-13,-13,-13,                    // Hakozaki line: underground
+  -13,-13,-13,-13,-13,-13,-13,-13,-13,-13,-13,-13, // Airport line: underground (to Muromi)
+  7,                                              // Meinohama: elevated station
+  0,0,                                            // Shimoyamamon, Imajuku: at grade
+  6.5,6.5,6.5,6.5,                                // Kyudai-Gakkentoshi .. Itoshima-Kokomae: viaduct
+  0,0,0,0,0,0,0,0,0,0,0,0,0,0                     // Chikuzen-Maebaru and west: at grade
+];
+var ST_LAYOUT = (function(){
+  var cnt = {};
+  for(var dn in TRAINDATA.dias){
+    var arr = TRAINDATA.dias[dn];
+    for(var i=0;i<arr.length;i++){
+      var tr = arr[i];
+      for(var j=0;j<tr.stops.length;j++){
+        var s = tr.stops[j][0], tk = tr.stops[j][4];
+        if(tk==null) continue;
+        cnt[s] = cnt[s] || [{}, {}];
+        var c = cnt[s][tr.d===0?0:1];
+        c[tk] = (c[tk]||0)+1;
+      }
+    }
+  }
+  function modal(c){ var bk=null, bv=-1; for(var k in c){ if(c[k]>bv){ bv=c[k]; bk=+k; } } return bk; }
+  return TRAINDATA.stations.map(function(nm, s){
+    var names = TRAINDATA.tracks[s] || [];
+    var plat = [], siding = -1;
+    names.forEach(function(tn, ix){ if(tn==='留置線') siding = ix; else plat.push(ix); });
+    var n = plat.length;
+    var c = cnt[s] || [{}, {}];
+    var mK = modal(c[0]), mN = modal(c[1]);
+    function pos(tk){ var r = plat.indexOf(tk); return r<0 ? 0 : (r-(n-1)/2)*TRACK_SPACING; }
+    var ori = 1;
+    if(mK!=null && mN!=null && pos(mK) < pos(mN)) ori = -1;
+    var off = {};
+    plat.forEach(function(tk){ off[tk] = ori*pos(tk); });
+    if(siding>=0) off[siding] = ori*((n-1)/2+1)*TRACK_SPACING;
+    return {off:off, main:[mK, mN], n:n};
+  });
+})();
+function platOffset(s, tk, d){
+  var L = ST_LAYOUT[s];
+  if(L){
+    if(tk!=null && L.off[tk]!=null) return L.off[tk];
+    var m = L.main[d===0?0:1];
+    if(m!=null && L.off[m]!=null) return L.off[m];
+  }
+  return d===0 ? RUN_HALF : -RUN_HALF;
+}
+// West of Chikuzen-Maebaru the Chikuhi line is single track, as is any
+// leg touching a one-track station: both directions share the centre.
+function isSingleLeg(sA, sB){
+  if(sA>=27 || sB>=27) return true;
+  var A = ST_LAYOUT[sA], B = ST_LAYOUT[sB];
+  return (A && A.n<=1) || (B && B.n<=1);
+}
+// Smooth profile lookup: value at distance D over control points (pd, pv).
+function profAt(pd, pv, D){
+  var n = pd.length;
+  if(n===1 || D<=pd[0]) return pv[0];
+  if(D>=pd[n-1]) return pv[n-1];
+  var lo=0, hi=n-1;
+  while(lo<hi){ var mid=(lo+hi)>>1; if(pd[mid]<D) lo=mid+1; else hi=mid; }
+  var j=Math.max(1, lo), d0=pd[j-1], d1=pd[j];
+  var f = d1>d0 ? (D-d0)/(d1-d0) : 0;
+  f = f*f*(3-2*f);
+  return pv[j-1] + (pv[j]-pv[j-1])*f;
+}
+// Elevation control points per track path (station distance -> height).
+[TRACKPATH.main, TRACKPATH.hako].forEach(function(P){
+  var keys = Object.keys(P.st).map(Number).sort(function(a,b){ return a-b; });
+  P.elevD = keys.map(function(k){ return P.st[k]; });
+  P.elevV = keys.map(function(k){ return ST_ELEV[k]; });
+});
+// Point + tangent at distance D along a raw TRACKPATH (path direction).
+function rawPathPoint(P, D){
+  var pts=P.pts, cum=P.cum, total=P.total;
+  if(D<0) D=0; if(D>total) D=total;
+  var lo=0, hi=cum.length-1;
+  while(lo<hi){ var mid=(lo+hi)>>1; if(cum[mid]<D) lo=mid+1; else hi=mid; }
+  var j=Math.max(1, lo);
+  var segLen=(cum[j]-cum[j-1])||1, f=(D-cum[j-1])/segLen;
+  if(f<0) f=0; if(f>1) f=1;
+  var A=pts[j-1], B=pts[j];
+  var lat=A[0]+(B[0]-A[0])*f, lng=A[1]+(B[1]-A[1])*f;
+  var kx=111320*Math.cos(lat*Math.PI/180), ky=111320;
+  var tx=(B[1]-A[1])*kx, ty=(B[0]-A[0])*ky, tl=Math.sqrt(tx*tx+ty*ty)||1;
+  return {lat:lat, lng:lng, tx:tx/tl, ty:ty/tl};
+}
+// Polyline of a path offset laterally by off metres (fixed frame:
+// positive = left of the path/Kudari direction), sampled every ~25 m.
+function wireSeg(P, dA, dB, off){
+  var coords=[];
+  var n=Math.max(1, Math.ceil(Math.abs(dB-dA)/25));
+  for(var i=0;i<=n;i++){
+    var pp=rawPathPoint(P, dA+(dB-dA)*i/n);
+    var kx=111320*Math.cos(pp.lat*Math.PI/180);
+    coords.push([+(pp.lng + (-pp.ty*off)/kx).toFixed(6), +(pp.lat + (pp.tx*off)/111320).toFixed(6)]);
+  }
+  return coords;
+}
+function zoneOf(eA, eB){
+  if(eA<=-5 && eB<=-5) return 'u';
+  if(Math.max(eA,eB)>=3 && Math.min(eA,eB)>-5) return 'e';
+  return 'g';
+}
+// The drawn wiring: up/down running lines per inter-station leg (one
+// centre line where the leg is single track), one line per platform
+// track at every station, and viaduct deck ribbons under elevated legs.
+function buildWire(){
+  var feats=[], via=[];
+  [TRACKPATH.main, TRACKPATH.hako].forEach(function(P){
+    var keys=Object.keys(P.st).map(Number).sort(function(a,b){ return a-b; });
+    for(var i=0;i+1<keys.length;i++){
+      var sA=keys[i], sB=keys[i+1], dA=P.st[sA], dB=P.st[sB];
+      var zone=zoneOf(ST_ELEV[sA], ST_ELEV[sB]);
+      var offs = isSingleLeg(sA, sB) ? [0] : [RUN_HALF, -RUN_HALF];
+      offs.forEach(function(off){
+        feats.push({type:'Feature', properties:{p:0, z:zone}, geometry:{type:'LineString', coordinates:wireSeg(P, dA, dB, off)}});
+      });
+      // Viaduct deck, in ~60 m chunks that follow the height profile.
+      var n=Math.max(1, Math.ceil((dB-dA)/60));
+      for(var j=0;j<n;j++){
+        var x0=dA+(dB-dA)*j/n, x1=dA+(dB-dA)*(j+1)/n;
+        var e=(profAt(P.elevD, P.elevV, x0)+profAt(P.elevD, P.elevV, x1))/2;
+        if(e<1.5) continue;
+        var ring=wireSeg(P, x0, x1, 3.7).concat(wireSeg(P, x0, x1, -3.7).reverse());
+        ring.push(ring[0]);
+        via.push({type:'Feature', properties:{h:+(e-0.6).toFixed(2)}, geometry:{type:'Polygon', coordinates:[ring]}});
+      }
+    }
+    keys.forEach(function(s){
+      var L=ST_LAYOUT[s]; if(!L) return;
+      var dC=P.st[s], zone=zoneOf(ST_ELEV[s], ST_ELEV[s]);
+      for(var tk in L.off){
+        feats.push({type:'Feature', properties:{p:1, z:zone}, geometry:{type:'LineString', coordinates:wireSeg(P, Math.max(0, dC-75), Math.min(P.total, dC+75), L.off[tk])}});
+      }
+    });
+  });
+  return {feats:feats, via:via};
+}
+// Station dots sit on the track path itself (the exact point trains
+// stop at), not on the separate GEO_ST coordinates.
+function stCoord(s){
+  var P = s<=6 ? TRACKPATH.hako : TRACKPATH.main;
+  var pt = P.pts[P.stI[s]];
+  return [pt[1], pt[0]];
+}
 function slicePath(P, kA, kB){
   var iA=P.stI[kA], iB=P.stI[kB];
   if(iA==null || iB==null) return [];
@@ -1103,7 +1276,28 @@ function vpath(tr){
   var cum=[0];
   for(var j=1;j<pts.length;j++) cum.push(cum[j-1]+havM(pts[j-1], pts[j]));
   var stopDist = jointIdx.map(function(ix){ return cum[ix]; });
-  tr._vp = {pts:pts, cum:cum, total:cum[cum.length-1], stopDist:stopDist};
+  // Lateral-offset profile (which track the train is on, as a function
+  // of distance along its path) and height profile. At each stop the
+  // offset is the file's 番線 for this train at that station; it holds
+  // through the station throat (~150 m), then eases to the running line
+  // (up/down, or the centre on single-track legs) by the leg's midpoint.
+  var dir = tr.d===0 ? 0 : 1;
+  var runBase = dir===0 ? RUN_HALF : -RUN_HALF;
+  var profD=[0], profO=[platOffset(P[0].s, P[0].tk, dir)], profED=[0], profEV=[ST_ELEV[P[0].s]];
+  for(var i2=0;i2+1<P.length;i2++){
+    var dA=stopDist[i2], dB=stopDist[i2+1], legLen=dB-dA;
+    var offB=platOffset(P[i2+1].s, P[i2+1].tk, dir);
+    if(legLen>1){
+      var th=Math.min(150, legLen*0.3);
+      profD.push(dA+th); profO.push(profO[profO.length-1]);
+      profD.push((dA+dB)/2); profO.push(isSingleLeg(P[i2].s, P[i2+1].s) ? 0 : runBase);
+      profD.push(dB-th); profO.push(offB);
+    }
+    profD.push(dB); profO.push(offB);
+    profED.push(dB); profEV.push(ST_ELEV[P[i2+1].s]);
+  }
+  tr._vp = {pts:pts, cum:cum, total:cum[cum.length-1], stopDist:stopDist,
+    profD:profD, profO:profO, profED:profED, profEV:profEV, frameSign: dir===0 ? 1 : -1};
   return tr._vp;
 }
 // Point + unit tangent (east/north metres) at distance D along a vpath.
@@ -1176,11 +1370,19 @@ var lastCarKey = '';
 var lastTrainMode = '';
 function addTrainLayers(){
   if(!map || trainsOnMap) return;
-  function line(P){ return {type:'Feature', properties:{}, geometry:{type:'LineString', coordinates: P.pts.map(function(p){ return [p[1], p[0]]; })}}; }
-  map.addSource('track-src', {type:'geojson', data:{type:'FeatureCollection', features:[line(TRACKPATH.main), line(TRACKPATH.hako)]}});
-  map.addLayer({id:'track-case', type:'line', source:'track-src', layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#ffffff','line-width':5,'line-opacity':0.85}});
-  map.addLayer({id:'track-line', type:'line', source:'track-src', layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
-  map.addSource('st-src', {type:'geojson', data:{type:'FeatureCollection', features: TRAINDATA.stations.map(function(nm,i){ return {type:'Feature', properties:{}, geometry:{type:'Point', coordinates:[STC[i][1], STC[i][0]]}}; })}});
+  var wire = buildWire();
+  map.addSource('viaduct-src', {type:'geojson', data:{type:'FeatureCollection', features:wire.via}});
+  map.addLayer({id:'viaduct', type:'fill-extrusion', source:'viaduct-src',
+    layout:{visibility:'none'},
+    paint:{'fill-extrusion-color':'#c3ccd4', 'fill-extrusion-height':['get','h'], 'fill-extrusion-base':0, 'fill-extrusion-opacity':0.95}});
+  map.addSource('wire-src', {type:'geojson', data:{type:'FeatureCollection', features:wire.feats}});
+  map.addLayer({id:'wire-case', type:'line', source:'wire-src', filter:['==',['get','p'],0], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#ffffff','line-width':6,'line-opacity':0.8}});
+  map.addLayer({id:'wire-e-deck', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'e']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#aeb9c4','line-width':8.5}});
+  map.addLayer({id:'wire-u', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'u']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#334155','line-width':2.2,'line-dasharray':[2,1.6]}});
+  map.addLayer({id:'wire-g', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'g']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
+  map.addLayer({id:'wire-e', type:'line', source:'wire-src', filter:['all',['==',['get','p'],0],['==',['get','z'],'e']], layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#475569','line-width':2.2}});
+  map.addLayer({id:'wire-plat', type:'line', source:'wire-src', filter:['==',['get','p'],1], minzoom:13, layout:{'line-cap':'round','line-join':'round'}, paint:{'line-color':'#7c8a99','line-width':1.7,'line-opacity':0.95}});
+  map.addSource('st-src', {type:'geojson', data:{type:'FeatureCollection', features: TRAINDATA.stations.map(function(nm,i){ return {type:'Feature', properties:{}, geometry:{type:'Point', coordinates:stCoord(i)}}; })}});
   map.addLayer({id:'st-dot', type:'circle', source:'st-src', paint:{'circle-radius':3.2,'circle-color':'#ffffff','circle-stroke-color':'#334155','circle-stroke-width':1.6}});
   MAJOR_ST.forEach(function(nm){
     var c = GEO_ST[nm]; if(!c) return;
@@ -1199,8 +1401,8 @@ function addTrainLayers(){
     paint:{'line-color':'#111827', 'line-width':2}});
   map.addLayer({id:'train-cars-ext', type:'fill-extrusion', source:'train-cars-src',
     layout:{visibility:'none'},
-    paint:{'fill-extrusion-color':['get','c'], 'fill-extrusion-height':CAR_H,
-      'fill-extrusion-base':0.4, 'fill-extrusion-opacity':0.97}});
+    paint:{'fill-extrusion-color':['get','c'], 'fill-extrusion-height':['get','h'],
+      'fill-extrusion-base':['get','b'], 'fill-extrusion-opacity':0.97}});
   map.on('click', function(e){
     if(!trainsVisible) return;
     try{
@@ -1223,6 +1425,7 @@ function syncTrainMode(){
     map.setLayoutProperty('train-cars-fill','visibility', m==='3d' ? 'none' : 'visible');
     map.setLayoutProperty('train-cars-line','visibility', m==='3d' ? 'none' : 'visible');
     map.setLayoutProperty('train-cars-ext','visibility', m==='3d' ? 'visible' : 'none');
+    map.setLayoutProperty('viaduct','visibility', m==='3d' ? 'visible' : 'none');
   }catch(e){}
   lastCarKey = ''; // force a redraw under the new mode
 }
@@ -1247,14 +1450,20 @@ function makeMarker(tr){
 // distance D, aligned with the track tangent there.
 function carFeature(vp, D, col, tidx, sel){
   var cp = pathPoint(vp, D);
+  // Lateral shift onto the track this train is assigned to (fixed frame,
+  // converted into the travel frame), and the rail height there:
+  // negative underground, positive on the viaduct (3D extrusion b..h).
+  var oT = profAt(vp.profD, vp.profO, D) * vp.frameSign;
+  var el = profAt(vp.profED, vp.profEV, D);
   var hl = CAR_LEN/2, hw = CAR_HALF_W;
   var kx = 111320*Math.cos(cp.lat*Math.PI/180), ky = 111320;
   function corner(sx, sy){
+    sy += oT;
     var dx = cp.tx*sx - cp.ty*sy, dy = cp.ty*sx + cp.tx*sy;
     return [+(cp.lng + dx/kx).toFixed(6), +(cp.lat + dy/ky).toFixed(6)];
   }
   var ring = [corner(-hl,-hw), corner(hl,-hw), corner(hl,hw), corner(-hl,hw), corner(-hl,-hw)];
-  return {type:'Feature', properties:{c:col, i:tidx, sel:sel}, geometry:{type:'Polygon', coordinates:[ring]}};
+  return {type:'Feature', properties:{c:col, i:tidx, sel:sel, b:+el.toFixed(2), h:+(el+CAR_H).toFixed(2)}, geometry:{type:'Polygon', coordinates:[ring]}};
 }
 function updateTrains(){
   if(!map || !trainsOnMap) return;
@@ -1276,6 +1485,11 @@ function updateTrains(){
     seen.add(tr);
     if(tr.d===0) dn++; else up++;
     var cPt = pathPoint(st.vp, st.C);
+    var oTm = profAt(st.vp.profD, st.vp.profO, st.C) * st.vp.frameSign;
+    if(oTm){
+      var mkx = 111320*Math.cos(cPt.lat*Math.PI/180);
+      cPt = {lat: cPt.lat + (cPt.tx*oTm)/111320, lng: cPt.lng + (-cPt.ty*oTm)/mkx, tx: cPt.tx, ty: cPt.ty};
+    }
     var rec = markers.get(tr);
     if(!rec){ rec = makeMarker(tr); markers.set(tr, rec); }
     rec.mk.setLngLat([cPt.lng, cPt.lat]);
@@ -1321,7 +1535,7 @@ function posText(tr){
     return '現在は走行していません（' + svcFmt(P[0].d, true) + ' ' + orgName(tr) + '発 ～ ' + svcFmt(P[P.length-1].a, true) + ' ' + destName(tr) + '着）';
   }
   var info = nextStopInfo(tr, pos);
-  if(info.at) return stName(info.at.s) + '駅に停車中' + (info.next ? '（次は ' + stName(info.next.s) + ' ' + svcFmt(info.next.a, true) + '着）' : '（終着）');
+  if(info.at) return stName(info.at.s) + '駅に停車中（' + trackName(info.at.s, info.at.tk) + '）' + (info.next ? '　次は ' + stName(info.next.s) + ' ' + svcFmt(info.next.a, true) + '着' : '　終着');
   var P2 = effPts(tr), from = P2[pos.seg], to = P2[pos.seg+1];
   return stName(from.s) + ' → ' + stName(to.s) + ' 間を走行中（' + stName(to.s) + ' ' + svcFmt(to.a, true) + '着）';
 }
@@ -1382,7 +1596,7 @@ function openTimetable(tr){
     h += '<tr' + cls + '><td class="st">' + escHtml(stName(r.s)) + '</td><td>' + escHtml(trackName(r.s, r.tk)) + '</td><td>' + av + '</td><td>' + dv + '</td></tr>';
   });
   h += '</table>';
-  h += '<p class="tt-note">※ ダイヤファイルの時刻は分単位です。着・発の区別がない駅（地下鉄のほとんどの駅と筑肥線の全駅）は、表示時刻の15秒前に到着し15秒後に出発するものとして、秒単位で走行・表示しています（テスト仕様）。着・発が分かれている駅はファイルの時刻どおりです。</p>';
+  h += '<p class="tt-note">※ ダイヤファイルの時刻は分単位です。着・発の区別がない駅（地下鉄のほとんどの駅と筑肥線の全駅）は、表示時刻の15秒前に到着し15秒後に出発するものとして、秒単位で走行・表示しています（テスト仕様）。着・発が分かれている駅はファイルの時刻どおりです。地図上の列車はファイルの番線データにしたがって各駅でその番線の線路に入り、3D表示では地下区間は地表の下、高架区間は高架の上を走ります（高さは目安）。</p>';
   $('ttBody').innerHTML = h;
   $('ttSheet').classList.remove('hide');
   var nr = $('ttBody').querySelector('tr.nowrow');
