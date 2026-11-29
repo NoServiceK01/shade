@@ -403,6 +403,15 @@ input[type="range"]{width:100%;min-height:36px;accent-color:var(--accent);cursor
   </div>
   <p class="ed-hint" id="edHint"></p>
   <div class="ed-row hide" id="edDrawBar">
+    <div class="seg seg-sm" role="group" aria-label="線路のパターン" id="edPatternSeg">
+      <button type="button" data-pat="single">単線</button>
+      <button type="button" data-pat="double" class="active">複線</button>
+      <button type="button" data-pat="xover">渡り線</button>
+    </div>
+    <div class="seg seg-sm hide" role="group" aria-label="渡り線の種類" id="edXoverSeg">
+      <button type="button" data-xk="one">片渡り</button>
+      <button type="button" data-xk="both" class="active">両渡り</button>
+    </div>
     <span class="ed-note" id="edDrawInfo" style="flex:1;min-width:180px;margin:0"></span>
     <button class="btn btn-sm" id="edDrawDone" type="button">線路を確定</button>
     <button class="legend-btn" id="edDrawCancel" type="button">取り消し</button>
@@ -1333,6 +1342,12 @@ function edgeFrame(E){
 function findPathEdges(nA, nB){
   if(nA===nB) return [];
   if(nA==null || nB==null) return null;
+  // Crossover (渡り線) edges are a last resort: trains stay on the
+  // ordinary track whenever a route without one exists, and only cut
+  // across when the crossover is the only connection.
+  return bfsPathEdges(nA, nB, false) || bfsPathEdges(nA, nB, true);
+}
+function bfsPathEdges(nA, nB, useX){
   var adj = adjacency();
   if(!adj[nA] || !adj[nB]) return null;
   var prev = {}, q = [nA];
@@ -1342,6 +1357,7 @@ function findPathEdges(nA, nB){
     if(cur===nB) break;
     var lst = adj[cur] || [];
     for(var i=0;i<lst.length;i++){
+      if(!useX){ var XE = NET.edges[lst[i].e]; if(XE && XE.xover) continue; }
       var nx = lst[i].to;
       if(!(nx in prev)){ prev[nx] = {from:cur, e:lst[i].e}; q.push(nx); }
     }
@@ -1489,7 +1505,9 @@ function buildWire(){
     var tracks = effTracks(N.s), inc = incidentEdges(nid), zoneS = zoneOf(effElev(N.s), effElev(N.s));
     for(var ti=0; ti<tracks.length; ti++){
       for(var ii=0; ii<inc.length; ii++){
-        var E2 = NET.edges[inc[ii]], L = Math.min(75, E2.total);
+        var E2 = NET.edges[inc[ii]];
+        if(E2.xover) continue;   // no platform stubs along a crossover diagonal
+        var L = Math.min(75, E2.total);
         if(L<=0) continue;
         var dA = (E2.a===nid) ? 0 : E2.total-L, dB = (E2.a===nid) ? L : E2.total;
         feats.push({type:'Feature', properties:{p:1, z:zoneS}, geometry:{type:'LineString', coordinates:wireSeg(E2, dA, dB, tracks[ti].off*edgeFrame(E2))}});
@@ -1944,7 +1962,10 @@ var edOnMap = false;
 var edHandlersOn = false;
 var edDrag = null;
 var edDownPos = null;
-var edStroke = null;       // {pts:[[lat,lng],...], startNode, endNode} while drawing
+var edStroke = null;       // {pts:[[lat,lng],...], startNode, endNode, startSplit} while drawing
+var edPattern = 'double';  // pattern chosen for the next stretch: 'single' | 'double' | 'xover'
+var edXoverBoth = true;    // 渡り線 pattern: true = 両渡り (scissors), false = 片渡り
+var edX = null;            // first tap of a crossover: {e, along, pt}
 
 function stationCfg(s){
   if(ED.stations[s]) return ED.stations[s];
@@ -2048,13 +2069,13 @@ function currentLayout(){
   var nodesOut = [], edgesOut = [];
   if(ED.net){
     for(var nid in ED.net.nodes){ var nd = ED.net.nodes[nid]; nodesOut.push({id:nid, kind:nd.kind, station:(nd.kind==='st' ? nd.s : null), lat:nd.lat, lng:nd.lng}); }
-    for(var eid in ED.net.edges){ var eg = ED.net.edges[eid]; edgesOut.push({id:eid, a:eg.a, b:eg.b, single:!!eg.single, pts:eg.pts}); }
+    for(var eid in ED.net.edges){ var eg = ED.net.edges[eid]; var eo = {id:eid, a:eg.a, b:eg.b, single:!!eg.single, pts:eg.pts}; if(eg.xover){ eo.xover = true; if(eg.xA) eo.xa = eg.xA; if(eg.xB) eo.xb = eg.xB; } edgesOut.push(eo); }
   }
   return {
     format: 'fukuchika-track-layout',
     version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。',
     stationNames: TRAINDATA.stations.slice(),
     network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
@@ -2075,12 +2096,16 @@ function loadLayoutData(L){
       });
       L.network.edges.forEach(function(e){
         if(!e || !e.id || !net.nodes[e.a] || !net.nodes[e.b] || !e.pts || !e.pts.length) return;
-        net.edges[e.id] = {id:e.id, a:e.a, b:e.b, single:!!e.single, pts:e.pts.map(function(p){ return [+p[0], +p[1]]; })};
+        var ne2 = {id:e.id, a:e.a, b:e.b, single:!!e.single, pts:e.pts.map(function(p){ return [+p[0], +p[1]]; })};
+        if(e.xover){ ne2.xover = true; if(e.xa) ne2.xA = [+e.xa[0], +e.xa[1]]; if(e.xb) ne2.xB = [+e.xb[0], +e.xb[1]]; }
+        net.edges[e.id] = ne2;
         var mm = String(e.id).match(/(\d+)$/); if(mm) net.nextE = Math.max(net.nextE, +mm[1]+1);
       });
-      // Invariant: edge endpoints sit exactly on their nodes.
+      // Invariant: edge endpoints sit exactly on their nodes —
+      // except crossovers, whose ends sit on a running line.
       for(var eid in net.edges){
         var E = net.edges[eid], na = net.nodes[E.a], nb = net.nodes[E.b];
+        if(E.xover) continue;
         E.pts[0] = [na.lat, na.lng];
         E.pts[E.pts.length-1] = [nb.lat, nb.lng];
       }
@@ -2102,7 +2127,7 @@ function loadLayoutData(L){
       }
     }
     if(L.stationElev) for(var s3 in L.stationElev){ if(ED.elev[s3]==null) ED.elev[s3] = +L.stationElev[s3]; }
-    edSelEdge = null; edStroke = null;
+    edSelEdge = null; edStroke = null; edX = null;
     return true;
   }catch(e){ return false; }
 }
@@ -2136,7 +2161,7 @@ function importLayoutFile(file){
 function resetLayout(){
   ED = edFresh();
   NET = ED.net;
-  edSelEdge = null; edStroke = null;
+  edSelEdge = null; edStroke = null; edX = null;
   applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody();
   edMsg('標準の配線・駅・番線に戻しました');
   showToast('標準の配線に戻しました');
@@ -2152,12 +2177,18 @@ function addNetEdge(a, b, pts, single){
   ED.net.edges[id] = {id:id, a:a, b:b, pts:pts.map(function(p){ return [p[0], p[1]]; }), single:!!single};
   return id;
 }
+// A node position shifted by a stored (east, north) metre vector —
+// crossover ends sit on a running line, not on the junction itself.
+function nodeOffsetPt(N, v){
+  var kx = 111320*Math.cos(N.lat*Math.PI/180);
+  return [+(N.lat + v[1]/111320).toFixed(6), +(N.lng + v[0]/kx).toFixed(6)];
+}
 function syncEdgeEnds(nid){
   var N = ED.net.nodes[nid]; if(!N) return;
   incidentEdges(nid).forEach(function(eid){
     var E = ED.net.edges[eid]; if(!E) return;
-    if(E.a===nid) E.pts[0] = [N.lat, N.lng];
-    if(E.b===nid) E.pts[E.pts.length-1] = [N.lat, N.lng];
+    if(E.a===nid) E.pts[0] = (E.xover && E.xA) ? nodeOffsetPt(N, E.xA) : [N.lat, N.lng];
+    if(E.b===nid) E.pts[E.pts.length-1] = (E.xover && E.xB) ? nodeOffsetPt(N, E.xB) : [N.lat, N.lng];
   });
 }
 // Remove a node; with exactly two incident edges they are merged into
@@ -2185,22 +2216,58 @@ function removeStationNode(s){
   if(nid==null) return;
   removeNodeGeneric(nid);
 }
-// Nearest point on any edge to a lat/lng (metre projection).
+// Nearest point on any edge to a lat/lng (metre projection). The
+// result also carries `along`: the distance from the edge's a end to
+// the point, measured along the edge (used to place crossovers).
 function nearestEdgePoint(ll){
   if(!ED.net) return null;
   var kx = 111320*Math.cos(ll[0]*Math.PI/180), ky = 111320;
   var px = ll[1]*kx, py = ll[0]*ky, best = null;
   for(var eid in ED.net.edges){
-    var pts = ED.net.edges[eid].pts;
+    var E = ED.net.edges[eid], pts = E.pts;
     for(var i=0;i+1<pts.length;i++){
       var ax = pts[i][1]*kx, ay = pts[i][0]*ky, bx = pts[i+1][1]*kx, by = pts[i+1][0]*ky;
       var dx = bx-ax, dy = by-ay, L2 = dx*dx + dy*dy || 1;
       var t = ((px-ax)*dx + (py-ay)*dy)/L2; t = Math.max(0, Math.min(1, t));
       var qx = ax+dx*t, qy = ay+dy*t, d = Math.sqrt((px-qx)*(px-qx) + (py-qy)*(py-qy));
-      if(!best || d<best.d) best = {e:eid, i:i, d:d, pt:[+(qy/ky).toFixed(6), +(qx/kx).toFixed(6)]};
+      if(!best || d<best.d){
+        var pt = [+(qy/ky).toFixed(6), +(qx/kx).toFixed(6)];
+        best = {e:eid, i:i, d:d, pt:pt, along:(E.cum ? E.cum[i] : 0) + havM(pts[i], pt)};
+      }
     }
   }
   return best;
+}
+// Split an edge at a point on it, inserting a junction node there, and
+// return the node id (or an existing endpoint's id when the point is
+// right at one). The two halves keep the edge's direction and its
+// single/double pattern. This is what lets a new stretch of track
+// branch off the middle of an existing one, Cities: Skylines style.
+function splitEdgeAtPoint(eid, pt){
+  var E = ED.net.edges[eid]; if(!E) return null;
+  var na = ED.net.nodes[E.a], nb = ED.net.nodes[E.b];
+  if(na && havM(pt, [na.lat, na.lng])<1.5) return E.a;
+  if(nb && havM(pt, [nb.lat, nb.lng])<1.5) return E.b;
+  var kx = 111320*Math.cos(pt[0]*Math.PI/180), ky = 111320;
+  var px = pt[1]*kx, py = pt[0]*ky, bi = 0, bd = Infinity;
+  for(var i=0;i+1<E.pts.length;i++){
+    var ax = E.pts[i][1]*kx, ay = E.pts[i][0]*ky, bx = E.pts[i+1][1]*kx, by = E.pts[i+1][0]*ky;
+    var dx = bx-ax, dy = by-ay, L2 = dx*dx + dy*dy || 1;
+    var t = ((px-ax)*dx + (py-ay)*dy)/L2; t = Math.max(0, Math.min(1, t));
+    var qx = ax+dx*t, qy = ay+dy*t, d = (px-qx)*(px-qx) + (py-qy)*(py-qy);
+    if(d<bd){ bd = d; bi = i; }
+  }
+  var left, right;
+  if(havM(pt, E.pts[bi+1])<0.05){ left = E.pts.slice(0, bi+2); right = E.pts.slice(bi+1); }
+  else { left = E.pts.slice(0, bi+1).concat([pt]); right = [pt].concat(E.pts.slice(bi+1)); }
+  var nid = 'n' + (ED.net.nextN++);
+  ED.net.nodes[nid] = {id:nid, kind:'j', s:null, lat:left[left.length-1][0], lng:left[left.length-1][1]};
+  addNetEdge(E.a, nid, left, E.single);
+  addNetEdge(nid, E.b, right, E.single);
+  delete ED.net.edges[eid];
+  if(edSelEdge===eid){ edSelEdge = null; renderEdgeBody(); }
+  refreshNet();
+  return nid;
 }
 // Place (or move) the selected station onto the nearest track point:
 // the edge is split there and the station becomes a node on it.
@@ -2263,21 +2330,52 @@ function nodeLabel(nid){
   if(!n) return '地点';
   return n.kind==='st' ? TRAINDATA.stations[n.s] + '駅' : '分岐点';
 }
+// What a tap in the draw tool connects to: a nearby station/junction
+// node, or a point on an existing edge (which then gets split there,
+// so new track can branch off the middle of a line). Null on open map.
+function snapTarget(e, ll){
+  var nid = snapNode(e.point, 30);
+  if(nid) return {node:nid};
+  var best = nearestEdgePoint(ll);
+  if(best){
+    var pr = map.project([best.pt[1], best.pt[0]]);
+    if(Math.hypot(pr.x - e.point.x, pr.y - e.point.y) <= 26) return {edge:best.e, pt:best.pt, along:best.along};
+  }
+  return null;
+}
 function drawClick(e, ll){
-  var snap = snapNode(e.point, 30);
+  if(edPattern==='xover'){ xoverClick(e, ll); return; }
+  var snap = snapTarget(e, ll);
   if(!edStroke){
-    edStroke = {pts:[], startNode:snap, endNode:null};
-    if(snap){
-      var n = ED.net.nodes[snap];
+    edStroke = {pts:[], startNode:null, endNode:null, startSplit:null};
+    if(snap && snap.node){
+      var n = ED.net.nodes[snap.node];
+      edStroke.startNode = snap.node;
       edStroke.pts = [[n.lat, n.lng]];
-      showToast(nodeLabel(snap) + 'から線路を引きます');
+      showToast(nodeLabel(snap.node) + 'から線路を引きます');
+    } else if(snap && snap.edge){
+      var nid = splitEdgeAtPoint(snap.edge, snap.pt);
+      if(nid){
+        edStroke.startNode = nid; edStroke.startSplit = nid;
+        edStroke.pts = [snap.pt];
+        showToast('線路の途中から分岐して引きます');
+      } else edStroke.pts = [ll];
     } else {
       edStroke.pts = [ll];
       showToast('新しい分岐点から線路を引きます');
     }
   } else {
-    if(snap && snap!==edStroke.startNode){ edStroke.endNode = snap; finishStroke(); return; }
-    if(snap && snap===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
+    if(snap && snap.node){
+      if(snap.node===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
+      edStroke.endNode = snap.node; finishStroke(); return;
+    }
+    if(snap && snap.edge){
+      var nid2 = splitEdgeAtPoint(snap.edge, snap.pt);
+      if(nid2){
+        if(nid2===edStroke.startNode){ showToast('始点には戻れません。別の終点を選んでください'); return; }
+        edStroke.endNode = nid2; finishStroke(); return;
+      }
+    }
     var last = edStroke.pts[edStroke.pts.length-1];
     if(havM(last, ll)<2) return;
     edStroke.pts.push(ll);
@@ -2295,24 +2393,126 @@ function finishStroke(){
   if(b){ var nb = ED.net.nodes[b]; ep.push([nb.lat, nb.lng]); }
   else b = addJunction(ep[ep.length-1]);
   if(a===b){ showToast('始点と終点が同じため、線路にできませんでした'); cancelStroke(); return; }
-  addNetEdge(a, b, ep, false);
+  addNetEdge(a, b, ep, edPattern==='single');
   edStroke = null;
   applyLayout(); refreshEdSource(); updateDrawUI();
-  showToast('線路を敷きました。続けて次の線路も引けます');
+  showToast((edPattern==='single' ? '単線' : '複線') + 'の線路を敷きました。続けて次の線路も引けます');
 }
 function cancelStroke(){
+  // Undo a branch-off split made for this stroke, so cancelling
+  // leaves the existing track exactly as it was.
+  if(edStroke && edStroke.startSplit){
+    var nid = edStroke.startSplit;
+    refreshNet();
+    if(ED.net.nodes[nid] && incidentEdges(nid).length===2){ removeNodeGeneric(nid); refreshNet(); }
+  }
   edStroke = null;
+  edX = null;
   refreshEdSource(); updateDrawUI();
+}
+function setEdPattern(p){
+  edPattern = p;
+  document.querySelectorAll('#edPatternSeg [data-pat]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-pat')===p); });
+  if(edStroke || edX) cancelStroke();
+  updateDrawUI();
+  refreshEdSource();
 }
 function updateDrawUI(){
   var bar = $('edDrawBar');
   if(bar) bar.classList.toggle('hide', edTool!=='draw');
+  var xs = $('edXoverSeg');
+  if(xs) xs.classList.toggle('hide', edPattern!=='xover');
+  var done = $('edDrawDone');
+  if(done) done.classList.toggle('hide', edPattern==='xover');
   var info = $('edDrawInfo');
-  if(info) info.textContent = edStroke
-    ? '頂点 ' + edStroke.pts.length + ' 点を打っています。終点で駅・分岐点をタップするか、「線路を確定」を押してください。'
-    : '地図をタップして頂点を打っていきます。駅・分岐点の近くでタップすると、そこへ接続します。';
+  if(!info) return;
+  if(edPattern==='xover'){
+    info.textContent = edX
+      ? '始点を決めました。同じ複線区間のもう1点をタップすると渡り線ができます（2点は25m以上離してください）。'
+      : '複線の線路の上で2点をタップすると、その間に' + (edXoverBoth ? '両渡り' : '片渡り') + '分岐ができます。';
+  } else if(edStroke){
+    info.textContent = '頂点 ' + edStroke.pts.length + ' 点を打っています（' + (edPattern==='single' ? '単線' : '複線') + '）。終点で駅・分岐点・既存の線路をタップするか、「線路を確定」を押してください。';
+  } else {
+    info.textContent = (edPattern==='single' ? '単線' : '複線') + 'を引きます。地図をタップして頂点を打っていきます。駅・分岐点・既存の線路の近くでは吸着してつながります。';
+  }
+}
+// ---------- Crossovers (渡り線) ----------
+// With the 渡り線 pattern, two taps on the same double-track edge lay
+// a crossover between its two running lines: the host edge is split
+// at both points and one (片渡り) or two crossing (両渡り) diagonal
+// edges are added between the new junctions. A diagonal is an
+// ordinary single edge whose geometry runs from one running line to
+// the other; its ends sit off the junction nodes by the stored xA/xB
+// vectors, so dragging a junction keeps the diagonal attached.
+function xoverClick(e, ll){
+  var snap = snapTarget(e, ll);
+  if(!snap || !snap.edge){ showToast('複線の線路の上をタップしてください'); return; }
+  var E = ED.net.edges[snap.edge];
+  if(!E) return;
+  if(E.single){ showToast('渡り線は複線の区間にだけ作れます'); return; }
+  if(!edX || edX.e!==snap.edge){
+    edX = {e:snap.edge, along:snap.along, pt:snap.pt};
+    refreshEdSource(); updateDrawUI();
+    showToast('渡り線の始点を決めました。同じ区間でもう1点をタップしてください');
+    return;
+  }
+  if(Math.abs(snap.along - edX.along) < 25){ showToast('2点は25m以上離してください'); return; }
+  createCrossover(edX, {along:snap.along, pt:snap.pt});
+  edX = null;
+  updateDrawUI();
+}
+function createCrossover(p1, p2){
+  var E = ED.net.edges[p1.e];
+  if(!E){ refreshEdSource(); return; }
+  var frame = edgeFrame(E);
+  var d1 = Math.min(p1.along, p2.along), d2 = Math.max(p1.along, p2.along);
+  var pp2 = rawPathPoint(E, d2), pp1 = rawPathPoint(E, d1);
+  var downOff = RUN_HALF*frame, upOff = -RUN_HALF*frame;   // in the host edge's a->b frame
+  var J2 = splitEdgeAtPoint(p1.e, [pp2.lat, pp2.lng]);
+  var near1 = nearestEdgePoint([pp1.lat, pp1.lng]);
+  var J1 = near1 ? splitEdgeAtPoint(near1.e, [pp1.lat, pp1.lng]) : null;
+  if(!J1 || !J2 || J1===J2){ applyLayout(); refreshEdSource(); showToast('渡り線を作れませんでした'); return; }
+  refreshNet();
+  var mid = null;
+  incidentEdges(J1).forEach(function(eid){ var X = ED.net.edges[eid]; if(X && (X.a===J2 || X.b===J2)) mid = X; });
+  if(!mid){ applyLayout(); refreshEdSource(); showToast('渡り線を作れませんでした'); return; }
+  // Splits preserve the host's direction, so the middle edge runs
+  // J1 -> J2 and chainage along it matches d1 -> d2.
+  function diagPts(offA, offB){
+    var out = [], SEG = 4;
+    for(var i=0;i<=SEG;i++){
+      var pp = rawPathPoint(mid, mid.total*i/SEG);
+      var off = offA + (offB-offA)*i/SEG;
+      var kx = 111320*Math.cos(pp.lat*Math.PI/180);
+      out.push([+(pp.lat + (pp.tx*off)/111320).toFixed(6), +(pp.lng + (-pp.ty*off)/kx).toFixed(6)]);
+    }
+    return out;
+  }
+  function endVec(nid, ptLL){
+    var N = ED.net.nodes[nid];
+    var kx = 111320*Math.cos(N.lat*Math.PI/180);
+    return [+((ptLL[1]-N.lng)*kx).toFixed(2), +((ptLL[0]-N.lat)*111320).toFixed(2)];
+  }
+  function addDiag(offA, offB){
+    var pts = diagPts(offA, offB);
+    var id = addNetEdge(J1, J2, pts, true);
+    var X = ED.net.edges[id];
+    X.xover = true;
+    X.xA = endVec(J1, pts[0]);
+    X.xB = endVec(J2, pts[pts.length-1]);
+  }
+  addDiag(downOff, upOff);
+  if(edXoverBoth) addDiag(upOff, downOff);
+  applyLayout(); refreshEdSource();
+  showToast(edXoverBoth ? '両渡り分岐を作りました' : '渡り線を作りました');
 }
 // ---------- Editor map layers & interaction ----------
+// A polyline offset sideways from a raw point list (for previews).
+function offsetPreview(pts, off){
+  var P = {pts: pts.map(function(p){ return [p[0], p[1]]; })};
+  prepPath(P);
+  return wireSeg(P, 0, P.total, off);
+}
 function edFeatures(){
   var feats = [];
   if(!ED.net) return feats;
@@ -2327,9 +2527,18 @@ function edFeatures(){
     else feats.push({type:'Feature', properties:{kind:'j', id:nid}, geometry:{type:'Point', coordinates:[N.lng, N.lat]}});
   }
   if(edStroke){
-    if(edStroke.pts.length>1) feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: edStroke.pts.map(function(p){ return [p[1], p[0]]; })}});
+    if(edStroke.pts.length>1){
+      if(edPattern==='double'){
+        // Preview a double-track stretch as its two running lines.
+        feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: offsetPreview(edStroke.pts, RUN_HALF)}});
+        feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: offsetPreview(edStroke.pts, -RUN_HALF)}});
+      } else {
+        feats.push({type:'Feature', properties:{kind:'dl'}, geometry:{type:'LineString', coordinates: edStroke.pts.map(function(p){ return [p[1], p[0]]; })}});
+      }
+    }
     edStroke.pts.forEach(function(p){ feats.push({type:'Feature', properties:{kind:'dp'}, geometry:{type:'Point', coordinates:[p[1], p[0]]}}); });
   }
+  if(edX) feats.push({type:'Feature', properties:{kind:'dp'}, geometry:{type:'Point', coordinates:[edX.pt[1], edX.pt[0]]}});
   if(edTool==='plat'){
     var nid2 = nodeByStation[edSelStation];
     if(nid2!=null){
@@ -2359,11 +2568,22 @@ function addEdLayers(){
   map.addLayer({id:'ed-j', type:'circle', source:'ed-src', filter:['==',['get','kind'],'j'], paint:{'circle-radius':6.5,'circle-color':'#f59e0b','circle-stroke-color':'#ffffff','circle-stroke-width':2}});
   map.addLayer({id:'ed-st', type:'circle', source:'ed-src', filter:['==',['get','kind'],'st'], paint:{'circle-radius':9,'circle-color':['case',['==',['get','sel'],1],'#dc2626','#d97706'],'circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
   map.addLayer({id:'ed-ph', type:'circle', source:'ed-src', filter:['==',['get','kind'],'ph'], paint:{'circle-radius':8,'circle-color':'#2563eb','circle-stroke-color':'#ffffff','circle-stroke-width':2.5}});
+  map.addSource('ed-snap-src', {type:'geojson', data:{type:'FeatureCollection', features:[]}});
+  map.addLayer({id:'ed-snap', type:'circle', source:'ed-snap-src', paint:{'circle-radius':11,'circle-color':'rgba(217,119,6,0.15)','circle-stroke-color':'#d97706','circle-stroke-width':2}});
   edOnMap = true;
 }
 function edSetVis(){
   if(!map || !edOnMap) return;
-  ['ed-line','ed-draw','ed-vert','ed-dp','ed-j','ed-st','ed-ph'].forEach(function(id){ try{ map.setLayoutProperty(id, 'visibility', edOpen ? 'visible' : 'none'); }catch(e){} });
+  ['ed-line','ed-draw','ed-vert','ed-dp','ed-j','ed-st','ed-ph','ed-snap'].forEach(function(id){ try{ map.setLayoutProperty(id, 'visibility', edOpen ? 'visible' : 'none'); }catch(e){} });
+}
+// Hover indicator in the draw tool: a ring on whatever the next tap
+// would snap to (a node, or a point on an existing edge).
+var edHoverKey = '';
+function setHoverSnap(lngLat){
+  var key = lngLat ? lngLat[0].toFixed(6) + ',' + lngLat[1].toFixed(6) : '';
+  if(key===edHoverKey) return;
+  edHoverKey = key;
+  if(map && edOnMap){ try{ map.getSource('ed-snap-src').setData({type:'FeatureCollection', features: lngLat ? [{type:'Feature', properties:{}, geometry:{type:'Point', coordinates:lngLat}}] : []}); }catch(e){} }
 }
 function queryEd(pt, layers){
   for(var i=0;i<layers.length;i++){
@@ -2453,8 +2673,16 @@ function regEdHandlers(){
     var fs4 = queryEd(e.point, ['ed-j']);
     if(fs4){ showToast('分岐点です。ドラッグで移動、「削除」ツールで取り除けます'); }
   });
+  map.on('mousemove', function(e){
+    if(!edOpen || edTool!=='draw' || edDrag){ setHoverSnap(null); return; }
+    var ll = [+e.lngLat.lat.toFixed(6), +e.lngLat.lng.toFixed(6)];
+    var snap = snapTarget(e, ll);
+    if(!snap) setHoverSnap(null);
+    else if(snap.node){ var N = ED.net.nodes[snap.node]; setHoverSnap(N ? [N.lng, N.lat] : null); }
+    else setHoverSnap([snap.pt[1], snap.pt[0]]);
+  });
   map.on('dblclick', function(e){
-    if(edOpen && edTool==='draw'){
+    if(edOpen && edTool==='draw' && edPattern!=='xover'){
       if(e.originalEvent) e.originalEvent.preventDefault();
       finishStroke();
     }
@@ -2488,13 +2716,14 @@ function delClick(e){
 // ---------- Editor panel ----------
 var ED_HINTS = {
   move: '丸い頂点をドラッグすると線路の形を変えられます。大きな丸は駅（ドラッグで駅ごと移動）、オレンジの丸は分岐点です。駅の丸をタップすると下の設定がその駅に切り替わり、線路をタップすると区間の設定が出ます。変更はその場で列車の走行に反映されます。',
-  draw: '地図をタップして線路の頂点を打っていきます。駅や分岐点の近くでタップすると、そこから／そこへ接続します。終点でもう一方の駅・分岐点をタップするか、「線路を確定」を押すと線路になります（ダブルクリックでも確定）。',
+  draw: 'まずパターン（単線／複線／渡り線）を選びます。単線・複線は、地図をタップして頂点を打っていくシティーズスカイライン式で、駅・分岐点・既存の線路の近くでタップするとそこへ吸着してつながります（線路の途中から分岐もできます）。終点で接続先をタップするか、「線路を確定」を押すと線路になります（ダブルクリックでも確定）。渡り線は、複線の線路の上で2点をタップすると、その間に片渡り／両渡りの分岐を作ります。',
   place: '下の「駅の設定」で選んだ駅を、タップした線路の上に配置します。線路はその位置で分かれて駅が組み込まれ、列車はその駅を通る進路を取ります。配置済みの駅を選んで別の線路をタップすると引っ越します。',
   plat: '駅を選ぶと、その駅の番線のハンドル（青い丸）が地図に出ます。ハンドルを線路の横方向へドラッグすると、その番線の位置が変わります。名前・数値での設定と番線の追加・削除は下の「駅の設定」からもできます。',
   add: '線路の近くをタップすると、その位置に頂点を追加します。頂点を増やすとカーブを細かく描けます。',
   del: '頂点をタップすると削除します。分岐点をタップすると、分岐点を取り除いて線路をつなぎ直します。線路をタップすると、その区間を削除します（列車が通れなくなることがあります）。'
 };
 function setEdTool(t){
+  if(t!=='draw' && (edStroke || edX)) cancelStroke();
   edTool = t;
   document.querySelectorAll('#edTools [data-tool]').forEach(function(b){ b.classList.toggle('active', b.getAttribute('data-tool')===t); });
   var h = $('edHint'); if(h) h.textContent = ED_HINTS[t] || '';
@@ -2563,6 +2792,11 @@ function renderEdgeBody(){
   if(!E){ sec.classList.add('hide'); body.innerHTML = ''; return; }
   sec.classList.remove('hide');
   function nm(nid){ var n = ED.net.nodes[nid]; if(!n) return '？'; return n.kind==='st' ? TRAINDATA.stations[n.s] : '分岐点'; }
+  if(E.xover){
+    body.innerHTML = '<p class="ed-note">' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + ' の渡り線です（複線の上下の線路をつなぐ分岐）。</p>'
+      + '<div class="ed-row"><button class="legend-btn" id="edEdgeDel" type="button">この渡り線を削除</button></div>';
+    return;
+  }
   body.innerHTML = '<p class="ed-note">' + escHtml(nm(E.a)) + ' 〜 ' + escHtml(nm(E.b)) + '（長さ 約 ' + Math.round(E.total || 0) + 'm）</p>'
     + '<div class="ed-row"><span class="ed-lab">線路</span><select id="edEdgeSingle" class="ed-select-sm" aria-label="単線・複線">'
     + '<option value="0"' + (!E.single ? ' selected' : '') + '>複線（上下で別々の線）</option>'
@@ -2665,6 +2899,8 @@ function closeEditor(){
   edOpen = false;
   window.__edOpen = false;
   edStroke = null;
+  edX = null;
+  setHoverSnap(null);
   $('editorPanel').classList.add('hide');
   $('btnEditor').classList.remove('active');
   try{ map.doubleClickZoom.enable(); }catch(e){}
@@ -2725,6 +2961,16 @@ document.addEventListener('DOMContentLoaded', function(){
   });
   $('edDrawDone').addEventListener('click', finishStroke);
   $('edDrawCancel').addEventListener('click', function(){ cancelStroke(); showToast('線路を引くのを取り消しました'); });
+  document.querySelectorAll('#edPatternSeg [data-pat]').forEach(function(b){
+    b.addEventListener('click', function(){ setEdPattern(b.getAttribute('data-pat')); });
+  });
+  document.querySelectorAll('#edXoverSeg [data-xk]').forEach(function(b){
+    b.addEventListener('click', function(){
+      edXoverBoth = b.getAttribute('data-xk')==='both';
+      document.querySelectorAll('#edXoverSeg [data-xk]').forEach(function(x){ x.classList.toggle('active', x===b); });
+      updateDrawUI();
+    });
+  });
   var edClearArm = false, edClearTimer = null;
   $('edClear').addEventListener('click', function(){
     var btn = this;
@@ -2739,7 +2985,7 @@ document.addEventListener('DOMContentLoaded', function(){
     btn.textContent = '配線を一から引き直す';
     ED.net = {nodes:{}, edges:{}, nextN:0, nextE:0};
     NET = ED.net;
-    edSelEdge = null; edStroke = null;
+    edSelEdge = null; edStroke = null; edX = null;
     applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody(); renderNetStatus();
     showToast('配線をすべて消しました。「線路を敷く」から引き直せます');
   });
