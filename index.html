@@ -1307,6 +1307,68 @@ function platOffset(s, tk, d){
   }
   return d===0 ? RUN_HALF : -RUN_HALF;
 }
+// ---------- Shared platform settings for twin station entries ----------
+// 中洲川端 exists twice in the timetable data — the Hakozaki-line
+// entry and the Airport-line entry of one physical station — with
+// identical platform lists (same 番線 indices on the same physical
+// platforms). Platform settings are therefore shared between the two
+// entries: a platform placed, moved, renamed, re-offset or deleted on
+// one entry is mirrored to the other, so the pair can never drift
+// apart (setting the two entries independently left them with
+// slightly different points and the station behaved inconsistently
+// depending on which entry a train used).
+var PLAT_PAIR = (function(){
+  var byName = {}, pair = {};
+  TRAINDATA.stations.forEach(function(nm, s){ (byName[nm] = byName[nm] || []).push(s); });
+  for(var nm in byName){ var g = byName[nm]; if(g.length===2){ pair[g[0]] = g[1]; pair[g[1]] = g[0]; } }
+  return pair;
+})();
+function platPairOf(s){ return PLAT_PAIR[s]!=null ? PLAT_PAIR[s] : null; }
+// Mirror one platform's placed point (or its removal) to the twin entry.
+function mirrorPlatPos(s, tk){
+  var p = platPairOf(s); if(p==null) return;
+  var src = (ED.platPos && ED.platPos[s]) ? ED.platPos[s][tk] : null;
+  ED.platPos[p] = ED.platPos[p] || {};
+  if(src) ED.platPos[p][tk] = {lat:src.lat, lng:src.lng};
+  else delete ED.platPos[p][tk];
+}
+// Mirror the whole platform list (names, offsets, siding flags,
+// deletions) to the twin entry, keeping its main-track selections valid.
+function mirrorTrackCfg(s){
+  var p = platPairOf(s); if(p==null) return;
+  var src = stationCfg(s), dst = stationCfg(p);
+  dst.tracks = src.tracks.map(function(t){ return {name:t.name, off:t.off, siding:!!t.siding, del:!!t.del}; });
+  ['mainK', 'mainN'].forEach(function(w){
+    var cur = dst[w];
+    if(cur==null || !dst.tracks[cur] || dst.tracks[cur].del){
+      var alt = null;
+      dst.tracks.forEach(function(x, i){ if(alt==null && !x.del) alt = i; });
+      dst[w] = alt;
+    }
+  });
+}
+// On import, twin entries share each placed platform point: a point
+// set on either entry applies to both (the first entry wins when the
+// two were placed independently at slightly different spots).
+function syncPlatPairOnLoad(){
+  var done = {};
+  for(var sk in PLAT_PAIR){
+    if(done[sk]) continue;
+    var s = +sk, p = PLAT_PAIR[sk];
+    done[s] = done[p] = true;
+    var A = ED.platPos[s] || {}, B = ED.platPos[p] || {}, tks = {};
+    for(var t1 in A) tks[t1] = true;
+    for(var t2 in B) tks[t2] = true;
+    for(var tk in tks){
+      var pt = A[tk] || B[tk];
+      if(!pt) continue;
+      ED.platPos[s] = ED.platPos[s] || {};
+      ED.platPos[p] = ED.platPos[p] || {};
+      ED.platPos[s][tk] = {lat:pt.lat, lng:pt.lng};
+      ED.platPos[p][tk] = {lat:pt.lat, lng:pt.lng};
+    }
+  }
+}
 // Smooth profile lookup: value at distance D over control points (pd, pv).
 function profAt(pd, pv, D){
   var n = pd.length;
@@ -1565,11 +1627,18 @@ function routeForTrain(tr){
         }
         var dAfter = cum[cum.length-1];
         routeSegs.push({d0:dBefore, d1:dAfter, laneK:laneK, lane:E.lane, single:!!E.single});
-        // Mid-leg the train sits centred on the very track it is
-        // routed over (a lane edge: on that line; a centre line: on
-        // its running side; a single track: on the line). It never
-        // drifts sideways between stations.
-        if(E.total>400) profP((dBefore+dAfter)/2, E.lane!=null ? 0 : (E.single ? 0 : runBase));
+        // Mid-leg the train sits on its own running line — the main
+        // track for its direction — wherever the routed geometry
+        // runs: the profile value is the running line's absolute
+        // offset minus the routed edge's lane, so a train routed
+        // over the opposite track's chain still runs on its own
+        // line, and only moves sideways to its platform inside the
+        // station's turnout zone. (Pinning the value to the routed
+        // edge instead made every train share whichever chain the
+        // search picked, e.g. Nobori trains running on the Kudari
+        // line between stations and only sliding into their own
+        // platform at the stop.)
+        if(E.total>400) profP((dBefore+dAfter)/2, E.lane!=null ? (runBase - laneK) : (E.single ? 0 : runBase));
         legLaneK = laneK;
         var toNode = NET.nodes[step.to];
         if(step.to!==nid && toNode.kind==='st'){
@@ -1654,19 +1723,26 @@ function routeForTrain(tr){
   // a distance (the two Nakasu-Kawabata entries sit at the same spot),
   // the stop's correction wins.
   for(var cj=0; cj<passFix.length; cj++) centreAt(passFix[cj].d, passFix[cj].s, passFix[cj].abs, null);
-  var corrPrev = null, prevStopD = null;
+  var corrPrev = null, prevStopD = null, prevPt = null;
   for(var ci=0; ci<P.length; ci++){
     var cs = P[ci].s, cInf = P[ci].tk!=null ? platPosInfo(cs, P[ci].tk) : null;
-    if(corrPrev!=null && stopDist[ci] - prevStopD < 25){
+    var cPt = cInf ? {lat:cInf.lat, lng:cInf.lng} : null;
+    if(corrPrev!=null && stopDist[ci] - prevStopD < 25 && !(cPt && prevPt && havM([cPt.lat, cPt.lng], [prevPt.lat, prevPt.lng]) < 3)){
       // Two entries of one station complex a few metres apart: the
       // train stays on the line it arrived on — it cannot jump
-      // sideways to the other entry's platform in 2 m.
+      // sideways to the other entry's platform in 2 m. Unless both
+      // entries share the same placed point for this platform (the
+      // twin entries of 中洲川端 share theirs): centring on that
+      // point is no jump at all, and keeps the train exactly on the
+      // platform line at both entries instead of ~1 m off at the
+      // second one.
       setProf(stopDist[ci], corrPrev);
     } else {
-      centreAt(stopDist[ci], cs, platOffset(cs, P[ci].tk, dir), cInf ? {lat:cInf.lat, lng:cInf.lng} : null);
+      centreAt(stopDist[ci], cs, platOffset(cs, P[ci].tk, dir), cPt);
     }
     corrPrev = profAt(profD, profO, stopDist[ci]);
     prevStopD = stopDist[ci];
+    prevPt = cPt;
   }
   // Turnout brackets: a train may only move sideways between its
   // running line and a platform track inside the station's turnout
@@ -1682,7 +1758,12 @@ function routeForTrain(tr){
   function runValAt(D){
     var sg = segAt(D);
     if(!sg) return 0;
-    var abs = sg.lane!=null ? sg.laneK : (sg.single ? 0 : runBase);
+    // The running value is the train's own running line (the main
+    // track for its direction), expressed relative to the routed
+    // edge at D — the same convention as the mid-leg profile points.
+    // Only a lone single track (no lane, single) is shared by both
+    // directions, so there the running value is the line itself.
+    var abs = (sg.lane==null && sg.single) ? 0 : runBase;
     return abs - sg.laneK;
   }
   var TURN = 60;
@@ -2427,7 +2508,7 @@ function currentLayout(){
     format: 'fukuchika-track-layout',
     version: 2,
     exportedAt: new Date().toISOString(),
-    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:"j"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。stations[s].platPos は、番線ごとに線路の上に置いたホームの点（{番線インデックス: [緯度, 経度]}）で、列車はその番線を使うとき駅の点ではなくその点に停まります（platPos がある番線の tracks の offset は、その点から求めた横位置です）。',
+    note: 'network.nodes は駅（kind:"st"、station=駅インデックス）と分岐点（kind:"j"）。network.edges は2つのノードを結ぶ線路で、pts は [緯度, 経度] の配列、single は単線かどうか。複線は「単線×2本」で表され、各 edge が lane（その線路の横位置、m）に自分の軌道の pts を持ち、端点も自線の上にあるため複線の終わりでも2本が平行のままノードへは寄りません。複線区間の中で片方の線からもう片方へ単線を斜めに引くと両渡りになり、xover:true の斜線が2本できます。複線の端から線一本だけを伸ばした所では、その線の端の上に分岐点（kind:"j"）ができ、その線はそこへつながり、元の共有の端点とは短い xover:true の連絡線で結ばれます（進路探索では連絡線も通れます）。stations[s].place は、エディタで線路の上に置いた駅の点（track=番線インデックス、side=下り線/上り線/単線）。xover:true の edge は渡り線（複線の上下線をつなぐ分岐）で、xa/xb はその端点の、分岐点の位置からのずれ（[東, 北] m）。列車はこの配線網の上で停車駅までの進路を探索して走る。stations[s].tracks の配列インデックスが番線インデックス（ダイヤファイルの番線データと同じ）。offset は線路中心からの横位置（m、＋は下り方向に向かって左）。elev は地表からの高さ（m、地下は負）。stations[s].platPos は、番線ごとに線路の上に置いたホームの点（{番線インデックス: [緯度, 経度]}）で、列車はその番線を使うとき駅の点ではなくその点に停まります（platPos がある番線の tracks の offset は、その点から求めた横位置です）。同じ駅名のエントリが2つある駅（中洲川端）では番線設定（platPos と tracks）が両エントリで共有され、片方の編集がもう片方にも自動で反映されます。読み込み時に、配置済みの駅同士が線路でつながっていない区間があると、最も近いノード同士を xover の渡り線で仮につなぎます（repairConnectivity）。',
     stationNames: TRAINDATA.stations.slice(),
     network: { nodes: nodesOut, edges: edgesOut },
     stationElev: elevOut,
@@ -2435,6 +2516,79 @@ function currentLayout(){
   };
 }
 window.__currentLayout = currentLayout;
+// ---------- Import-time connectivity repair ----------
+// A hand-edited layout can come back with the network silently cut
+// in two — e.g. deleting the junction nodes at a station throat also
+// deletes the crossover links that were the only bridge across, and
+// every train through that station then has no route and never
+// appears. On import, check that all placed stations sit in one
+// connected component; while they do not, bridge the closest pair of
+// nodes across two station-containing components with a crossover
+// link (a last-resort route: as soon as the user lays proper track
+// across the gap, ordinary routes win again). The bridged links are
+// ordinary edges of the layout, visible and editable in the editor,
+// and layoutRepairNotes names the nearest station of each bridge so
+// the import can say what it did.
+var layoutRepairNotes = [];
+function repairConnectivity(){
+  layoutRepairNotes = [];
+  if(!ED.net || !ED.net.nodes) return;
+  try{
+    var nodes = ED.net.nodes;
+    function buildAdj(){
+      var adj = {};
+      for(var eid in ED.net.edges){
+        var E = ED.net.edges[eid];
+        (adj[E.a] = adj[E.a] || []).push(E.b);
+        (adj[E.b] = adj[E.b] || []).push(E.a);
+      }
+      return adj;
+    }
+    for(var iter=0; iter<8; iter++){
+      var adj = buildAdj();
+      var comp = {}, cid = 0;
+      for(var nid in nodes){
+        if(nid in comp) continue;
+        var q = [nid]; comp[nid] = cid;
+        while(q.length){
+          var c = q.pop(), lst = adj[c] || [];
+          for(var i=0;i<lst.length;i++) if(!(lst[i] in comp)){ comp[lst[i]] = cid; q.push(lst[i]); }
+        }
+        cid++;
+      }
+      var stComp = {};
+      for(var nid2 in nodes) if(nodes[nid2].kind==='st') stComp[comp[nid2]] = true;
+      if(Object.keys(stComp).length<=1) break;
+      // Closest cross-component pair; stub ends (degree <= 2, like a
+      // severed throat) are preferred over mid-line nodes.
+      var best = null;
+      for(var pass=0; pass<2 && !best; pass++){
+        for(var a in nodes){
+          if(!stComp[comp[a]]) continue;
+          var degA = (adj[a] || []).length;
+          for(var b in nodes){
+            if(comp[b]===comp[a] || !stComp[comp[b]]) continue;
+            if(pass===0 && degA>2 && (adj[b] || []).length>2) continue;
+            var dd = havM([nodes[a].lat, nodes[a].lng], [nodes[b].lat, nodes[b].lng]);
+            if(!best || dd<best.d) best = {a:a, b:b, d:dd};
+          }
+        }
+      }
+      if(!best || best.d>300) break;   // too far apart to be one severed throat
+      var na = nodes[best.a], nb = nodes[best.b];
+      var lid = addNetEdge(best.a, best.b, [[na.lat, na.lng], [nb.lat, nb.lng]], true);
+      ED.net.edges[lid].xover = true;
+      var mid = [(na.lat + nb.lat)/2, (na.lng + nb.lng)/2], bn = null, bd = Infinity;
+      for(var nid3 in nodes){
+        var nd3 = nodes[nid3];
+        if(nd3.kind!=='st') continue;
+        var d3 = havM(mid, [nd3.lat, nd3.lng]);
+        if(d3<bd){ bd = d3; bn = nd3.s; }
+      }
+      layoutRepairNotes.push(bn!=null ? TRAINDATA.stations[bn] : '');
+    }
+  }catch(e){ /* a failed repair must not fail the import itself */ }
+}
 function loadLayoutData(L){
   if(!L || L.format!=='fukuchika-track-layout') return false;
   try{
@@ -2484,6 +2638,8 @@ function loadLayoutData(L){
       }
     }
     if(L.stationElev) for(var s3 in L.stationElev){ if(ED.elev[s3]==null) ED.elev[s3] = +L.stationElev[s3]; }
+    syncPlatPairOnLoad();
+    repairConnectivity();
     edSelEdge = null; edStroke = null; edX = null;
     return true;
   }catch(e){ return false; }
@@ -2506,8 +2662,14 @@ function importLayoutFile(file){
       var L = JSON.parse(r.result);
       if(loadLayoutData(L)){
         applyLayout(); refreshEdSource(); renderStationBody(); renderEdgeBody();
-        edMsg('レイアウトを読み込みました');
-        showToast('レイアウトを読み込みました');
+        if(layoutRepairNotes.length){
+          var repMsg = 'レイアウトを読み込みました。線路がつながっていない区間があったため、' + layoutRepairNotes.map(function(n){ return n ? n + '付近' : '一部'; }).join('、') + 'で最も近い線路同士を渡り線で仮につなぎました（線路エディタで直せます）';
+          edMsg(repMsg);
+          showToast(repMsg);
+        } else {
+          edMsg('レイアウトを読み込みました');
+          showToast('レイアウトを読み込みました');
+        }
       } else {
         edMsg('読み込めませんでした：対応していないファイル形式です（format: fukuchika-track-layout のJSONが必要です）');
       }
@@ -2772,6 +2934,7 @@ function placePlatAt(ll){
   if(!best || best.d>60){ showToast('線路の上をタップしてください'); return; }
   ED.platPos[s] = ED.platPos[s] || {};
   ED.platPos[s][tk] = {lat:best.pt[0], lng:best.pt[1]};
+  mirrorPlatPos(s, tk);
   applyLayout(); refreshEdSource(); renderStationBody();
   showToast(TRAINDATA.stations[s] + '（' + trackName(s, tk) + '）を ' + laneSideLabel(ED.net.edges[best.e]) + ' の上に配置しました');
 }
@@ -3470,6 +3633,7 @@ function regEdHandlers(){
         if(bp2 && bp2.d<80 && havM(bp2.pt, [N2.lat, N2.lng])<=170){
           ED.platPos[edSelStation] = ED.platPos[edSelStation] || {};
           ED.platPos[edSelStation][edDrag.tk] = {lat:bp2.pt[0], lng:bp2.pt[1]};
+          mirrorPlatPos(edSelStation, edDrag.tk);
         }
       }
     }
@@ -3651,6 +3815,8 @@ function renderStationBody(){
     + '<option value="c"' + (evSel==='c' ? ' selected' : '') + '>任意</option></select>'
     + '<input id="edElevNum" class="ed-num" type="number" step="0.5" value="' + ev + '" aria-label="高さ（m）"><span class="ed-unit">m（3D表示用）</span></div>';
   h += '<h4>番線の設定</h4>';
+  var pairSt = platPairOf(s);
+  if(pairSt!=null) h += '<p class="ed-note">この駅は、同じ駅のもう一方のエントリ（' + escHtml(TRAINDATA.stations[pairSt]) + '）と番線の設定を共有しています。番線の配置・オフセット・名前・削除は、片方で設定するともう一方にも自動で反映されます。</p>';
   tracks.forEach(function(t){
     var pv = ED.platPos && ED.platPos[s] && ED.platPos[s][t.tk];
     var pInf = pv ? platPosInfo(s, t.tk) : null;
@@ -3713,12 +3879,15 @@ function edBodyChange(e){
   if(t.classList.contains('ed-tname')){
     var cfg = stationCfg(s);
     cfg.tracks[+t.getAttribute('data-tk')].name = t.value.trim();
+    mirrorTrackCfg(s);
     applyLayout(); renderStationBody();
   } else if(t.classList.contains('ed-toff')){
     var v = parseFloat(t.value);
     if(isNaN(v)) { renderStationBody(); return; }
-    stationCfg(s).tracks[+t.getAttribute('data-tk')].off = v;
-    if(ED.platPos && ED.platPos[s]) delete ED.platPos[s][+t.getAttribute('data-tk')];
+    var tkO = +t.getAttribute('data-tk');
+    stationCfg(s).tracks[tkO].off = v;
+    if(ED.platPos && ED.platPos[s]) delete ED.platPos[s][tkO];
+    mirrorTrackCfg(s); mirrorPlatPos(s, tkO);
     applyLayout(); renderStationBody();
   } else if(t.id==='edElevSel'){
     if(t.value!=='c'){
@@ -3756,6 +3925,7 @@ function edBodyClick(e){
   } else if(t.classList.contains('ed-tunplace')){
     var tk4 = +t.getAttribute('data-tk');
     if(ED.platPos && ED.platPos[s]) delete ED.platPos[s][tk4];
+    mirrorPlatPos(s, tk4);
     applyLayout(); refreshEdSource(); renderStationBody();
     showToast(trackName(s, tk4) + ' の配置を外しました');
   } else if(t.id==='edAddTrack'){
@@ -3763,15 +3933,19 @@ function edBodyClick(e){
     var mx = null;
     cfg.tracks.forEach(function(x){ if(!x.del && (mx==null || x.off>mx)) mx = x.off; });
     cfg.tracks.push({name:'', off: +(((mx==null ? 0 : mx) + TRACK_SPACING)).toFixed(1), siding:false, del:false});
+    mirrorTrackCfg(s);
     applyLayout(); renderStationBody();
     showToast('番線を追加しました');
   } else if(t.classList.contains('ed-tdel')){
     var tk = +t.getAttribute('data-tk');
     var u = trackUsage(s, tk);
+    var pairU = platPairOf(s);
+    if(pairU!=null) u += trackUsage(pairU, tk);   // twin entry shares this platform
     if(u>0){ showToast('その番線は列車が使っているため削除できません（' + u + '件の停車・通過）'); return; }
     var cfg2 = stationCfg(s);
     cfg2.tracks[tk].del = true;
     if(ED.platPos && ED.platPos[s]) delete ED.platPos[s][tk];
+    mirrorTrackCfg(s); mirrorPlatPos(s, tk);
     ['mainK','mainN'].forEach(function(w){
       var cur = cfg2[w];
       if(cur===tk || cur==null || !cfg2.tracks[cur] || cfg2.tracks[cur].del){
